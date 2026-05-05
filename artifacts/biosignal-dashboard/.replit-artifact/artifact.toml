@@ -1,0 +1,31 @@
+kind = "web"
+previewPath = "/"
+title = "Biosignal Dashboard"
+version = "1.0.0"
+id = "artifacts/biosignal-dashboard"
+router = "path"
+
+[[integratedSkills]]
+name = "react-vite"
+version = "1.0.0"
+
+[[services]]
+name = "web"
+paths = [ "/" ]
+localPort = 19985
+
+[services.development]
+run = "pnpm --filter @workspace/biosignal-dashboard run dev"
+
+[services.production]
+build = [ "pnpm", "--filter", "@workspace/biosignal-dashboard", "run", "build" ]
+publicDir = "artifacts/biosignal-dashboard/dist/public"
+serve = "static"
+
+[[services.production.rewrites]]
+from = "/*"
+to = "/index.html"
+
+[services.env]
+PORT = "19985"
+BASE_PATH = "/"

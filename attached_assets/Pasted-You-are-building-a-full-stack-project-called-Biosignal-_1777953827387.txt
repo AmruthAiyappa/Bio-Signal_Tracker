@@ -1,0 +1,187 @@
+You are building a full-stack project called:
+
+"Biosignal Driven Human Computer Interface"
+
+GOAL:
+Create a working full-stack system with:
+
+* Next.js frontend (dashboard UI)
+* Node.js + Express backend (API gateway)
+* Clean architecture ready for biosignal + voice integration
+
+STRICT RULES:
+
+* Do NOT overcomplicate setup
+* Do NOT use Nx here (Replit simplicity)
+* Use Tailwind CSS (stable v3 setup only)
+* Keep everything minimal, clean, and working
+* No broken configs, no unused dependencies
+
+---
+
+## PART 1 — PROJECT STRUCTURE
+
+Create this structure:
+
+/frontend   → Next.js app
+/backend    → Node.js Express server
+
+---
+
+## PART 2 — FRONTEND (Next.js + Tailwind)
+
+1. Setup Next.js app inside /frontend
+
+2. Install Tailwind CSS v3 (NOT v4)
+
+3. Configure Tailwind correctly:
+
+* tailwind.config.js:
+  content: ["./pages/**/*.{js,ts,jsx,tsx}", "./components/**/*.{js,ts,jsx,tsx}"]
+
+* globals.css:
+  @tailwind base;
+  @tailwind components;
+  @tailwind utilities;
+
+4. Build Dashboard UI:
+
+Page: /pages/index.tsx
+
+UI Requirements:
+
+* Dark theme (bg-black text-white)
+* Centered container (max-w-6xl mx-auto p-6)
+* Grid layout:
+  grid grid-cols-1 md:grid-cols-3 gap-6
+
+Panels:
+
+1. Voice Status Panel
+
+   * Status: Idle / Listening
+   * Description text
+
+2. Biosignal Status Panel
+
+   * Status: Connected / Waiting
+
+3. Activity Logs Panel
+
+   * List of logs
+
+Panel styling:
+
+* bg-gray-900
+* rounded-xl
+* p-5
+* border border-gray-800
+
+Typography:
+
+* Titles: text-xl font-semibold
+* Text: text-gray-300
+
+---
+
+## PART 3 — BACKEND (Express API)
+
+Inside /backend:
+
+1. Initialize Node.js app
+
+2. Install:
+   express
+   cors
+
+3. Create server:
+
+server.js:
+
+* Express app
+* Port 4000
+* Enable CORS
+* Use JSON middleware
+
+4. Create routes:
+
+/routes/voice.js
+GET /api/voice/status → { status: "idle" }
+
+/routes/biosignal.js
+GET /api/biosignal/status → { status: "connected" }
+
+/routes/logs.js
+GET /api/logs → array of logs
+
+5. Connect routes in server.js
+
+---
+
+## PART 4 — FRONTEND ↔ BACKEND CONNECTION
+
+In frontend:
+
+* Fetch API from backend:
+  http://localhost:4000/api/voice/status
+  http://localhost:4000/api/biosignal/status
+  http://localhost:4000/api/logs
+
+* Display real-time data in dashboard
+
+---
+
+## PART 5 — VOICE SYSTEM PLACEHOLDER
+
+Prepare structure for voice integration:
+
+Create:
+frontend/utils/voice.ts
+
+* Placeholder function:
+  startListening()
+  stopListening()
+
+Display:
+"Listening..." state in UI
+
+---
+
+## PART 6 — FINAL REQUIREMENTS
+
+Ensure:
+
+* No build errors
+* Tailwind works correctly
+* Backend runs on port 4000
+* Frontend runs on port 3000
+* API calls work
+* Clean folder structure
+
+---
+
+## OUTPUT FORMAT
+
+Show:
+
+* Folder structure
+* Key files only:
+
+  * index.tsx
+  * globals.css
+  * tailwind.config.js
+  * server.js
+  * route files
+
+Do NOT dump node_modules or unnecessary files.
+
+---
+
+## END GOAL
+
+A fully working:
+✔ Dashboard UI
+✔ Backend API
+✔ Ready for biosignal + voice integration
+
+---
