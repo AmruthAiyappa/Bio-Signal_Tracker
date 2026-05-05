@@ -13,4 +13,5 @@ export const LogEntrySource = {
   voice: "voice",
   biosignal: "biosignal",
   system: "system",
+  command: "command",
 } as const;

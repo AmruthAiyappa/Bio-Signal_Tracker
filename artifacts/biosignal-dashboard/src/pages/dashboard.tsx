@@ -1,10 +1,16 @@
-import React, { useEffect, useMemo } from "react";
+import { useEffect, useState, useRef, useMemo } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import {
   useHealthCheck,
-  useGetVoiceStatus,
-  useGetBiosignalStatus,
   useGetLogs,
   useGetLogsSummary,
+  useClearLogs,
+  useProcessAiCommand,
+  useGetSettings,
+  useUpdateSettings,
+  getGetLogsQueryKey,
+  getGetLogsSummaryQueryKey,
+  LogEntry
 } from "@workspace/api-client-react";
 import {
   Activity,
@@ -17,33 +23,154 @@ import {
   CheckCircle,
   Wifi,
   WifiOff,
-  Clock
+  Clock,
+  Settings,
+  Trash2
 } from "lucide-react";
-import { startListening, stopListening } from "../utils/voice";
+import { startListening, stopListening, isSupported } from "../utils/voice";
+import { processCommand, executeCommand } from "../utils/commandProcessor";
+import { useSocket, BiosignalFrame, VoiceUpdate } from "../hooks/useSocket";
 
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Switch } from "@/components/ui/switch";
+import { Label } from "@/components/ui/label";
+import { AnimatePresence, motion } from "framer-motion";
 
 export default function Dashboard() {
-  const { data: health } = useHealthCheck({ query: { refetchInterval: 10000 } });
-  
-  const { data: voiceStatus, isLoading: voiceLoading } = useGetVoiceStatus({ 
-    query: { refetchInterval: 3000 } 
-  });
-  
-  const { data: biosignalStatus, isLoading: biosignalLoading } = useGetBiosignalStatus({ 
-    query: { refetchInterval: 3000 } 
-  });
-  
-  const { data: logs, isLoading: logsLoading } = useGetLogs({ 
-    query: { refetchInterval: 3000 } 
-  });
-  
-  const { data: logsSummary } = useGetLogsSummary({ 
-    query: { refetchInterval: 5000 } 
-  });
+  const queryClient = useQueryClient();
+  const { socket, isConnected } = useSocket();
+
+  // Queries
+  const { data: health } = useHealthCheck();
+  const { data: initialLogs, isLoading: logsLoading } = useGetLogs({ query: { queryKey: getGetLogsQueryKey(), refetchInterval: false, staleTime: Infinity } });
+  const { data: logsSummary } = useGetLogsSummary({ query: { queryKey: getGetLogsSummaryQueryKey(), refetchInterval: 5000 } });
+  const { data: settings } = useGetSettings();
+
+  // Mutations
+  const clearLogs = useClearLogs();
+  const updateSettings = useUpdateSettings();
+  const processAi = useProcessAiCommand();
+
+  // Socket state
+  const [biosignal, setBiosignal] = useState<BiosignalFrame | null>(null);
+  const [voice, setVoice] = useState<VoiceUpdate>({ status: 'idle', description: 'Awaiting input...' });
+  const [logs, setLogs] = useState<LogEntry[]>([]);
+  const logsContainerRef = useRef<HTMLDivElement>(null);
+
+  // Local voice transcripts
+  const [transcript, setTranscript] = useState("");
+  const [aiResponse, setAiResponse] = useState("");
+
+  // Initialize logs
+  useEffect(() => {
+    if (initialLogs && logs.length === 0) {
+      setLogs(initialLogs);
+    }
+  }, [initialLogs]);
+
+  // Setup Socket Listeners
+  useEffect(() => {
+    socket.on("biosignal:update", (data: BiosignalFrame) => {
+      setBiosignal(data);
+    });
+
+    socket.on("voice:update", (data: VoiceUpdate) => {
+      setVoice(data);
+    });
+
+    socket.on("logs:append", (log: LogEntry) => {
+      setLogs(prev => [...prev, log]);
+    });
+
+    socket.on("logs:snapshot", (snapshot: LogEntry[]) => {
+      setLogs(snapshot);
+    });
+
+    return () => {
+      socket.off("biosignal:update");
+      socket.off("voice:update");
+      socket.off("logs:append");
+      socket.off("logs:snapshot");
+    };
+  }, [socket]);
+
+  // Auto-scroll logs
+  useEffect(() => {
+    if (logsContainerRef.current) {
+      logsContainerRef.current.scrollTop = logsContainerRef.current.scrollHeight;
+    }
+  }, [logs]);
+
+  // Handlers
+  const handleStartListening = () => {
+    setTranscript("");
+    setAiResponse("");
+    socket.emit("voice:setStatus", "listening");
+    startListening(
+      (text) => {
+        setTranscript(text);
+        const cmd = processCommand(text);
+        executeCommand(cmd);
+        socket.emit("command:execute", { command: text, ...cmd });
+        socket.emit("voice:setStatus", "processing");
+        
+        processAi.mutate({ data: { command: text, context: "dashboard" } }, {
+          onSuccess: (res) => {
+            setAiResponse(res.response);
+            socket.emit("voice:setStatus", "idle");
+          },
+          onError: () => {
+            setAiResponse("Failed to process command.");
+            socket.emit("voice:setStatus", "idle");
+          }
+        });
+      },
+      (state) => {
+        if (state === "idle" && voice.status !== "processing") {
+          socket.emit("voice:setStatus", "idle");
+        }
+      }
+    );
+  };
+
+  const handleStopListening = () => {
+    stopListening();
+    socket.emit("voice:setStatus", "idle");
+  };
+
+  const handleClearLogs = () => {
+    clearLogs.mutate(undefined, {
+      onSuccess: () => {
+        setLogs([]);
+        queryClient.invalidateQueries({ queryKey: getGetLogsQueryKey() });
+        queryClient.invalidateQueries({ queryKey: getGetLogsSummaryQueryKey() });
+      }
+    });
+  };
+
+  const handleToggleVoice = (checked: boolean) => {
+    if (settings) {
+      // Optimistic update would go here if we were caching manually, but React Query refetches
+      updateSettings.mutate({ data: { voiceEnabled: checked } }, {
+        onSuccess: () => {
+          queryClient.invalidateQueries({ queryKey: ["/api/settings"] });
+        }
+      });
+    }
+  };
+
+  const handleToggleSim = (checked: boolean) => {
+    if (settings) {
+      updateSettings.mutate({ data: { biosignalSimEnabled: checked } }, {
+        onSuccess: () => {
+          queryClient.invalidateQueries({ queryKey: ["/api/settings"] });
+        }
+      });
+    }
+  };
 
   const getLogIcon = (level: string) => {
     switch (level) {
@@ -54,24 +181,50 @@ export default function Dashboard() {
     }
   };
 
-  const formatTime = (isoString: string) => {
+  const getSourceColor = (source: string) => {
+    switch (source.toLowerCase()) {
+      case "voice": return "border-blue-500/50 text-blue-500";
+      case "biosignal": return "border-secondary/50 text-secondary";
+      case "system": return "border-muted-foreground/50 text-muted-foreground";
+      case "command": return "border-purple-500/50 text-purple-500";
+      default: return "border-border/50 text-foreground";
+    }
+  };
+
+  const formatTime = (isoString?: string) => {
+    if (!isoString) return "--:--:--";
     const date = new Date(isoString);
     return date.toLocaleTimeString([], { hour12: false, hour: "2-digit", minute: "2-digit", second: "2-digit", fractionalSecondDigits: 2 });
   };
 
   return (
-    <div className="min-h-screen bg-background text-foreground font-mono p-4 md:p-8 flex flex-col gap-6">
+    <div className="min-h-[100dvh] bg-background text-foreground font-mono p-4 md:p-8 flex flex-col gap-6">
       
       {/* Header / Summary Bar */}
       <header className="flex flex-col md:flex-row items-start md:items-center justify-between border border-border bg-card p-4 rounded-xl shadow-lg" data-testid="dashboard-header">
         <div className="flex items-center gap-3">
           <Activity className="h-6 w-6 text-primary" />
-          <h1 className="text-xl font-bold tracking-tight uppercase text-primary-foreground dark:text-primary">
+          <h1 className="text-xl font-bold tracking-tight uppercase text-primary-foreground dark:text-primary flex items-center gap-3">
             Biosignal HCI Control
+            <Badge variant="outline" className="bg-primary/10 text-primary border-primary/20 uppercase tracking-widest animate-pulse shadow-[0_0_10px_rgba(var(--primary),0.3)]">
+              LIVE
+            </Badge>
           </h1>
         </div>
         
         <div className="flex flex-wrap items-center gap-4 mt-4 md:mt-0 text-sm">
+          <div className="flex items-center gap-2 px-3 py-1 bg-muted rounded-md border border-border" data-testid="status-socket">
+            {isConnected ? (
+              <span className="relative flex h-3 w-3">
+                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-secondary opacity-75"></span>
+                <span className="relative inline-flex rounded-full h-3 w-3 bg-secondary"></span>
+              </span>
+            ) : (
+              <span className="relative inline-flex rounded-full h-3 w-3 bg-muted-foreground"></span>
+            )}
+            <span className="text-muted-foreground uppercase text-xs font-semibold">WS</span>
+          </div>
+
           <div className="flex items-center gap-2 px-3 py-1 bg-muted rounded-md border border-border" data-testid="status-system">
             <Server className="h-4 w-4 text-muted-foreground" />
             <span className="text-muted-foreground uppercase text-xs font-semibold">Sys</span>
@@ -106,7 +259,7 @@ export default function Dashboard() {
               </CardTitle>
             </CardHeader>
             <CardContent className="pt-6">
-              {biosignalLoading ? (
+              {!biosignal ? (
                 <div className="space-y-4">
                   <Skeleton className="h-12 w-full bg-muted" />
                   <Skeleton className="h-12 w-full bg-muted" />
@@ -115,46 +268,73 @@ export default function Dashboard() {
                 <div className="space-y-6">
                   <div className="flex items-center justify-between">
                     <span className="text-xs uppercase text-muted-foreground font-semibold">Status</span>
-                    <div className="flex items-center gap-2">
-                      {biosignalStatus?.status === 'connected' && (
-                        <span className="relative flex h-3 w-3">
-                          <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-secondary opacity-75"></span>
-                          <span className="relative inline-flex rounded-full h-3 w-3 bg-secondary"></span>
-                        </span>
-                      )}
-                      <Badge 
-                        variant="outline" 
-                        className={
-                          biosignalStatus?.status === 'connected' ? 'bg-secondary/10 text-secondary border-secondary/20' :
-                          biosignalStatus?.status === 'error' ? 'bg-destructive/10 text-destructive border-destructive/20' :
-                          'bg-muted text-muted-foreground border-border'
-                        }
-                        data-testid="badge-biosignal-status"
-                      >
-                        {biosignalStatus?.status || "Unknown"}
-                      </Badge>
-                    </div>
+                    <Badge 
+                      variant="outline" 
+                      className={
+                        biosignal.status === 'connected' ? 'bg-secondary/10 text-secondary border-secondary/20' :
+                        biosignal.status === 'error' ? 'bg-destructive/10 text-destructive border-destructive/20' :
+                        'bg-muted text-muted-foreground border-border'
+                      }
+                      data-testid="badge-biosignal-status"
+                    >
+                      {biosignal.status || "Unknown"}
+                    </Badge>
                   </div>
 
                   <div className="grid grid-cols-2 gap-4">
                     <div className="bg-background rounded-lg border border-border p-4 flex flex-col items-center justify-center gap-1" data-testid="metric-heart-rate">
                       <span className="text-[10px] text-muted-foreground uppercase font-bold tracking-widest">BPM</span>
                       <span className="text-3xl font-bold text-primary">
-                        {biosignalStatus?.heartRate ?? "--"}
+                        {biosignal.heartRate ?? "--"}
                       </span>
                     </div>
                     <div className="bg-background rounded-lg border border-border p-4 flex flex-col items-center justify-center gap-1" data-testid="metric-signal">
                       <span className="text-[10px] text-muted-foreground uppercase font-bold tracking-widest">Signal</span>
-                      <span className="text-3xl font-bold text-primary">
-                        {biosignalStatus?.signalStrength ? `${Math.round(biosignalStatus.signalStrength * 100)}%` : "--"}
-                      </span>
+                      <div className="flex flex-col w-full gap-2 mt-1">
+                        <span className="text-xl font-bold text-primary text-center">
+                          {biosignal.signalStrength ? `${Math.round(biosignal.signalStrength * 100)}%` : "--"}
+                        </span>
+                        <div className="h-1 w-full bg-muted rounded-full overflow-hidden">
+                          <div 
+                            className="h-full bg-primary transition-all duration-500 ease-out" 
+                            style={{ width: `${(biosignal.signalStrength || 0) * 100}%` }}
+                          />
+                        </div>
+                      </div>
                     </div>
                   </div>
+
+                  {/* Indicators */}
+                  <div className="grid grid-cols-2 gap-4">
+                    <div className={`p-2 rounded border text-center text-xs font-bold uppercase transition-colors ${biosignal.emgSpike ? 'bg-primary/20 border-primary text-primary shadow-[0_0_10px_rgba(var(--primary),0.5)]' : 'bg-background border-border text-muted-foreground'}`}>
+                      EMG Spike
+                    </div>
+                    <div className={`p-2 rounded border text-center text-xs font-bold uppercase transition-colors ${biosignal.eyeBlink ? 'bg-secondary/20 border-secondary text-secondary shadow-[0_0_10px_rgba(var(--secondary),0.5)]' : 'bg-background border-border text-muted-foreground'}`}>
+                      Eye Blink
+                    </div>
+                  </div>
+
+                  {/* Waveform */}
+                  {biosignal.status === 'connected' && (
+                    <div className="flex items-end justify-center gap-1 h-8">
+                      {[1, 2, 3, 4, 5].map((i) => (
+                        <div 
+                          key={i} 
+                          className="w-2 bg-primary rounded-t-sm" 
+                          style={{
+                            height: '10%',
+                            animation: `waveform 1s ease-in-out infinite`,
+                            animationDelay: `${i * 0.15}s`
+                          }}
+                        />
+                      ))}
+                    </div>
+                  )}
                   
-                  {biosignalStatus?.lastUpdated && (
+                  {biosignal.lastUpdated && (
                     <div className="flex items-center gap-2 text-[10px] text-muted-foreground justify-end">
                       <Clock className="h-3 w-3" />
-                      <span>Updated: {formatTime(biosignalStatus.lastUpdated)}</span>
+                      <span>Updated: {formatTime(biosignal.lastUpdated)}</span>
                     </div>
                   )}
                 </div>
@@ -171,47 +351,66 @@ export default function Dashboard() {
               </CardTitle>
             </CardHeader>
             <CardContent className="pt-6">
-              {voiceLoading ? (
-                <Skeleton className="h-24 w-full bg-muted" />
+              {!isSupported() ? (
+                <div className="p-4 bg-destructive/10 text-destructive text-sm rounded-lg border border-destructive/20 text-center">
+                  Browser does not support speech recognition.
+                </div>
               ) : (
                 <div className="space-y-6">
                   <div className="flex flex-col items-center justify-center p-6 border border-border rounded-lg bg-background relative overflow-hidden">
                     
                     {/* Breathing background for listening */}
-                    {voiceStatus?.status === 'listening' && (
+                    {voice.status === 'listening' && (
                       <div className="absolute inset-0 bg-primary/5 animate-breathe pointer-events-none"></div>
                     )}
                     
-                    <div className={`p-4 rounded-full mb-4 ${voiceStatus?.status === 'listening' ? 'bg-primary/20 text-primary animate-pulse' : 'bg-muted text-muted-foreground'}`}>
-                      {voiceStatus?.status === 'listening' ? <Mic className="h-8 w-8" /> : <MicOff className="h-8 w-8" />}
+                    <div className={`p-4 rounded-full mb-4 ${voice.status === 'listening' ? 'bg-primary/20 text-primary animate-pulse' : 'bg-muted text-muted-foreground'}`}>
+                      {voice.status === 'listening' ? <Mic className="h-8 w-8" /> : <MicOff className="h-8 w-8" />}
                     </div>
                     
                     <span className="text-lg font-bold uppercase tracking-widest mb-1" data-testid="text-voice-status">
-                      {voiceStatus?.status || "Idle"}
+                      {voice.status || "Idle"}
                     </span>
                     
                     <p className="text-xs text-muted-foreground text-center" data-testid="text-voice-desc">
-                      {voiceStatus?.description || "Awaiting input..."}
+                      {voice.description || "Awaiting input..."}
                     </p>
                   </div>
+
+                  {(transcript || aiResponse) && (
+                    <div className="space-y-3">
+                      {transcript && (
+                        <div className="bg-background border border-border p-3 rounded-md">
+                          <span className="text-[10px] text-muted-foreground uppercase font-bold tracking-widest block mb-1">Transcript</span>
+                          <p className="text-sm text-primary">{transcript}</p>
+                        </div>
+                      )}
+                      {aiResponse && (
+                        <div className="bg-background border border-border p-3 rounded-md">
+                          <span className="text-[10px] text-muted-foreground uppercase font-bold tracking-widest block mb-1">AI Response</span>
+                          <p className="text-sm text-secondary">{aiResponse}</p>
+                        </div>
+                      )}
+                    </div>
+                  )}
                   
                   <div className="flex gap-3">
                     <Button 
                       className="flex-1 bg-primary text-primary-foreground hover:bg-primary/90" 
-                      onClick={() => startListening()}
-                      disabled={voiceStatus?.status === 'listening'}
+                      onClick={handleStartListening}
+                      disabled={voice.status === 'listening' || voice.status === 'processing'}
                       data-testid="button-voice-start"
                     >
-                      Initialize
+                      Start Listening
                     </Button>
                     <Button 
                       variant="outline" 
                       className="flex-1 border-border text-foreground hover:bg-muted" 
-                      onClick={() => stopListening()}
-                      disabled={voiceStatus?.status === 'idle'}
+                      onClick={handleStopListening}
+                      disabled={voice.status === 'idle'}
                       data-testid="button-voice-stop"
                     >
-                      Halt
+                      Stop
                     </Button>
                   </div>
                 </div>
@@ -229,44 +428,48 @@ export default function Dashboard() {
             </CardTitle>
           </CardHeader>
           <CardContent className="pt-0 flex-1 overflow-hidden p-0 relative">
-            {logsLoading && !logs ? (
+            {logsLoading && logs.length === 0 ? (
               <div className="p-6 space-y-3">
                 <Skeleton className="h-10 w-full bg-muted" />
                 <Skeleton className="h-10 w-full bg-muted" />
                 <Skeleton className="h-10 w-full bg-muted" />
               </div>
             ) : (
-              <div className="absolute inset-0 overflow-y-auto p-4 space-y-2">
-                {logs?.length === 0 ? (
+              <div ref={logsContainerRef} className="absolute inset-0 overflow-y-auto p-4 space-y-2 scroll-smooth">
+                {logs.length === 0 ? (
                   <div className="flex items-center justify-center h-full text-muted-foreground text-sm">
                     No telemetry data available.
                   </div>
                 ) : (
-                  logs?.map((log, i) => (
-                    <div 
-                      key={log.id} 
-                      className="flex items-start gap-3 p-3 rounded-md border border-border/50 bg-background/50 hover:bg-muted/30 transition-colors animate-in fade-in slide-in-from-bottom-2 duration-300"
-                      style={{ animationDelay: `${Math.min(i * 50, 500)}ms`, animationFillMode: 'both' }}
-                      data-testid={`row-log-${log.id}`}
-                    >
-                      <div className="shrink-0 mt-0.5">
-                        {getLogIcon(log.level)}
-                      </div>
-                      <div className="flex-1 min-w-0">
-                        <div className="flex items-center justify-between gap-2 mb-1">
-                          <Badge variant="outline" className="text-[9px] h-4 px-1 py-0 uppercase border-border/50">
-                            {log.source}
-                          </Badge>
-                          <span className="text-[10px] text-muted-foreground font-mono">
-                            {formatTime(log.timestamp)}
-                          </span>
+                  <AnimatePresence initial={false}>
+                    {logs.map((log) => (
+                      <motion.div 
+                        key={log.id}
+                        initial={{ opacity: 0, y: 20 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        transition={{ duration: 0.3 }}
+                        className="flex items-start gap-3 p-3 rounded-md border border-border/50 bg-background/50 hover:bg-muted/30 transition-colors"
+                        data-testid={`row-log-${log.id}`}
+                      >
+                        <div className="shrink-0 mt-0.5">
+                          {getLogIcon(log.level)}
                         </div>
-                        <p className={`text-xs ${log.level === 'error' ? 'text-destructive font-medium' : 'text-foreground'}`}>
-                          {log.message}
-                        </p>
-                      </div>
-                    </div>
-                  ))
+                        <div className="flex-1 min-w-0">
+                          <div className="flex items-center justify-between gap-2 mb-1">
+                            <Badge variant="outline" className={`text-[9px] h-4 px-1 py-0 uppercase bg-transparent ${getSourceColor(log.source)}`}>
+                              {log.source}
+                            </Badge>
+                            <span className="text-[10px] text-muted-foreground font-mono">
+                              {formatTime(log.timestamp)}
+                            </span>
+                          </div>
+                          <p className={`text-xs ${log.level === 'error' ? 'text-destructive font-medium' : 'text-foreground'}`}>
+                            {log.message}
+                          </p>
+                        </div>
+                      </motion.div>
+                    ))}
+                  </AnimatePresence>
                 )}
               </div>
             )}
@@ -274,6 +477,55 @@ export default function Dashboard() {
         </Card>
 
       </main>
+
+      {/* Settings Panel */}
+      <Card className="border-border bg-card shadow-lg" data-testid="panel-settings">
+        <CardHeader className="pb-3 border-b border-border/50">
+          <CardTitle className="text-sm font-semibold uppercase flex items-center gap-2 text-muted-foreground tracking-wider">
+            <Settings className="h-4 w-4" />
+            System Configuration
+          </CardTitle>
+        </CardHeader>
+        <CardContent className="pt-6">
+          <div className="flex flex-col md:flex-row gap-6 md:items-center justify-between">
+            <div className="flex gap-8">
+              <div className="flex items-center space-x-3">
+                <Switch 
+                  id="voice-enabled" 
+                  checked={settings?.voiceEnabled ?? false}
+                  onCheckedChange={handleToggleVoice}
+                  disabled={!settings}
+                  data-testid="switch-voice"
+                />
+                <Label htmlFor="voice-enabled" className="uppercase text-xs tracking-wider">Voice System</Label>
+              </div>
+              <div className="flex items-center space-x-3">
+                <Switch 
+                  id="sim-enabled" 
+                  checked={settings?.biosignalSimEnabled ?? false}
+                  onCheckedChange={handleToggleSim}
+                  disabled={!settings}
+                  data-testid="switch-sim"
+                />
+                <Label htmlFor="sim-enabled" className="uppercase text-xs tracking-wider">Biosignal Simulation</Label>
+              </div>
+            </div>
+            
+            <Button 
+              variant="destructive" 
+              size="sm" 
+              onClick={handleClearLogs}
+              disabled={clearLogs.isPending || logs.length === 0}
+              className="flex items-center gap-2"
+              data-testid="button-clear-logs"
+            >
+              <Trash2 className="h-4 w-4" />
+              Clear Logs
+            </Button>
+          </div>
+        </CardContent>
+      </Card>
+      
     </div>
   );
 }

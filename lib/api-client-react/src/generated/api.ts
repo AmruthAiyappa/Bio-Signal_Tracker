@@ -5,24 +5,32 @@
  * API specification for Biosignal Driven HCI
  * OpenAPI spec version: 0.1.0
  */
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import type {
+  MutationFunction,
   QueryFunction,
   QueryKey,
+  UseMutationOptions,
+  UseMutationResult,
   UseQueryOptions,
   UseQueryResult,
 } from "@tanstack/react-query";
 
 import type {
+  AiProcessRequest,
+  AiProcessResponse,
   BiosignalStatus,
   HealthStatus,
   LogEntry,
+  LogsClearedResult,
   LogsSummary,
+  Settings,
+  SettingsUpdate,
   VoiceStatus,
 } from "./api.schemas";
 
 import { customFetch } from "../custom-fetch";
-import type { ErrorType } from "../custom-fetch";
+import type { ErrorType, BodyType } from "../custom-fetch";
 
 type AwaitedInput<T> = PromiseLike<T> | T;
 
@@ -31,7 +39,6 @@ type Awaited<O> = O extends AwaitedInput<infer T> ? T : never;
 type SecondParameter<T extends (...args: never) => unknown> = Parameters<T>[1];
 
 /**
- * Returns server health status
  * @summary Health check
  */
 export const getHealthCheckUrl = () => {
@@ -107,7 +114,6 @@ export function useHealthCheck<
 }
 
 /**
- * Returns current voice system status
  * @summary Get voice system status
  */
 export const getGetVoiceStatusUrl = () => {
@@ -183,7 +189,6 @@ export function useGetVoiceStatus<
 }
 
 /**
- * Returns current biosignal connection status
  * @summary Get biosignal status
  */
 export const getGetBiosignalStatusUrl = () => {
@@ -259,7 +264,6 @@ export function useGetBiosignalStatus<
 }
 
 /**
- * Returns a list of activity log entries
  * @summary Get activity logs
  */
 export const getGetLogsUrl = () => {
@@ -325,7 +329,87 @@ export function useGetLogs<
 }
 
 /**
- * Returns summary statistics about activity logs
+ * @summary Clear all activity logs
+ */
+export const getClearLogsUrl = () => {
+  return `/api/logs`;
+};
+
+export const clearLogs = async (
+  options?: RequestInit,
+): Promise<LogsClearedResult> => {
+  return customFetch<LogsClearedResult>(getClearLogsUrl(), {
+    ...options,
+    method: "DELETE",
+  });
+};
+
+export const getClearLogsMutationOptions = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof clearLogs>>,
+    TError,
+    void,
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof clearLogs>>,
+  TError,
+  void,
+  TContext
+> => {
+  const mutationKey = ["clearLogs"];
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof clearLogs>>,
+    void
+  > = () => {
+    return clearLogs(requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type ClearLogsMutationResult = NonNullable<
+  Awaited<ReturnType<typeof clearLogs>>
+>;
+
+export type ClearLogsMutationError = ErrorType<unknown>;
+
+/**
+ * @summary Clear all activity logs
+ */
+export const useClearLogs = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof clearLogs>>,
+    TError,
+    void,
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationResult<
+  Awaited<ReturnType<typeof clearLogs>>,
+  TError,
+  void,
+  TContext
+> => {
+  return useMutation(getClearLogsMutationOptions(options));
+};
+
+/**
  * @summary Get logs summary
  */
 export const getGetLogsSummaryUrl = () => {
@@ -399,3 +483,248 @@ export function useGetLogsSummary<
 
   return { ...query, queryKey: queryOptions.queryKey };
 }
+
+/**
+ * @summary Process a command through AI
+ */
+export const getProcessAiCommandUrl = () => {
+  return `/api/ai/process`;
+};
+
+export const processAiCommand = async (
+  aiProcessRequest: AiProcessRequest,
+  options?: RequestInit,
+): Promise<AiProcessResponse> => {
+  return customFetch<AiProcessResponse>(getProcessAiCommandUrl(), {
+    ...options,
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...options?.headers },
+    body: JSON.stringify(aiProcessRequest),
+  });
+};
+
+export const getProcessAiCommandMutationOptions = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof processAiCommand>>,
+    TError,
+    { data: BodyType<AiProcessRequest> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof processAiCommand>>,
+  TError,
+  { data: BodyType<AiProcessRequest> },
+  TContext
+> => {
+  const mutationKey = ["processAiCommand"];
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof processAiCommand>>,
+    { data: BodyType<AiProcessRequest> }
+  > = (props) => {
+    const { data } = props ?? {};
+
+    return processAiCommand(data, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type ProcessAiCommandMutationResult = NonNullable<
+  Awaited<ReturnType<typeof processAiCommand>>
+>;
+export type ProcessAiCommandMutationBody = BodyType<AiProcessRequest>;
+export type ProcessAiCommandMutationError = ErrorType<unknown>;
+
+/**
+ * @summary Process a command through AI
+ */
+export const useProcessAiCommand = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof processAiCommand>>,
+    TError,
+    { data: BodyType<AiProcessRequest> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationResult<
+  Awaited<ReturnType<typeof processAiCommand>>,
+  TError,
+  { data: BodyType<AiProcessRequest> },
+  TContext
+> => {
+  return useMutation(getProcessAiCommandMutationOptions(options));
+};
+
+/**
+ * @summary Get current settings
+ */
+export const getGetSettingsUrl = () => {
+  return `/api/settings`;
+};
+
+export const getSettings = async (options?: RequestInit): Promise<Settings> => {
+  return customFetch<Settings>(getGetSettingsUrl(), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getGetSettingsQueryKey = () => {
+  return [`/api/settings`] as const;
+};
+
+export const getGetSettingsQueryOptions = <
+  TData = Awaited<ReturnType<typeof getSettings>>,
+  TError = ErrorType<unknown>,
+>(options?: {
+  query?: UseQueryOptions<
+    Awaited<ReturnType<typeof getSettings>>,
+    TError,
+    TData
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}) => {
+  const { query: queryOptions, request: requestOptions } = options ?? {};
+
+  const queryKey = queryOptions?.queryKey ?? getGetSettingsQueryKey();
+
+  const queryFn: QueryFunction<Awaited<ReturnType<typeof getSettings>>> = ({
+    signal,
+  }) => getSettings({ signal, ...requestOptions });
+
+  return { queryKey, queryFn, ...queryOptions } as UseQueryOptions<
+    Awaited<ReturnType<typeof getSettings>>,
+    TError,
+    TData
+  > & { queryKey: QueryKey };
+};
+
+export type GetSettingsQueryResult = NonNullable<
+  Awaited<ReturnType<typeof getSettings>>
+>;
+export type GetSettingsQueryError = ErrorType<unknown>;
+
+/**
+ * @summary Get current settings
+ */
+
+export function useGetSettings<
+  TData = Awaited<ReturnType<typeof getSettings>>,
+  TError = ErrorType<unknown>,
+>(options?: {
+  query?: UseQueryOptions<
+    Awaited<ReturnType<typeof getSettings>>,
+    TError,
+    TData
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+  const queryOptions = getGetSettingsQueryOptions(options);
+
+  const query = useQuery(queryOptions) as UseQueryResult<TData, TError> & {
+    queryKey: QueryKey;
+  };
+
+  return { ...query, queryKey: queryOptions.queryKey };
+}
+
+/**
+ * @summary Update settings
+ */
+export const getUpdateSettingsUrl = () => {
+  return `/api/settings`;
+};
+
+export const updateSettings = async (
+  settingsUpdate: SettingsUpdate,
+  options?: RequestInit,
+): Promise<Settings> => {
+  return customFetch<Settings>(getUpdateSettingsUrl(), {
+    ...options,
+    method: "PATCH",
+    headers: { "Content-Type": "application/json", ...options?.headers },
+    body: JSON.stringify(settingsUpdate),
+  });
+};
+
+export const getUpdateSettingsMutationOptions = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof updateSettings>>,
+    TError,
+    { data: BodyType<SettingsUpdate> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof updateSettings>>,
+  TError,
+  { data: BodyType<SettingsUpdate> },
+  TContext
+> => {
+  const mutationKey = ["updateSettings"];
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof updateSettings>>,
+    { data: BodyType<SettingsUpdate> }
+  > = (props) => {
+    const { data } = props ?? {};
+
+    return updateSettings(data, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type UpdateSettingsMutationResult = NonNullable<
+  Awaited<ReturnType<typeof updateSettings>>
+>;
+export type UpdateSettingsMutationBody = BodyType<SettingsUpdate>;
+export type UpdateSettingsMutationError = ErrorType<unknown>;
+
+/**
+ * @summary Update settings
+ */
+export const useUpdateSettings = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof updateSettings>>,
+    TError,
+    { data: BodyType<SettingsUpdate> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationResult<
+  Awaited<ReturnType<typeof updateSettings>>,
+  TError,
+  { data: BodyType<SettingsUpdate> },
+  TContext
+> => {
+  return useMutation(getUpdateSettingsMutationOptions(options));
+};

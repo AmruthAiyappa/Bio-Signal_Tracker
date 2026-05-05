@@ -1,6 +1,5 @@
 openapi: 3.1.0
 info:
-  # Do not change the title, if the title changes, the import paths will be broken
   title: Api
   version: 0.1.0
   description: API specification for Biosignal Driven HCI
@@ -16,13 +15,16 @@ tags:
     description: Biosignal status
   - name: logs
     description: Activity logs
+  - name: ai
+    description: AI processing
+  - name: settings
+    description: User settings
 paths:
   /healthz:
     get:
       operationId: healthCheck
       tags: [health]
       summary: Health check
-      description: Returns server health status
       responses:
         "200":
           description: Healthy
@@ -36,7 +38,6 @@ paths:
       operationId: getVoiceStatus
       tags: [voice]
       summary: Get voice system status
-      description: Returns current voice system status
       responses:
         "200":
           description: Voice status
@@ -50,7 +51,6 @@ paths:
       operationId: getBiosignalStatus
       tags: [biosignal]
       summary: Get biosignal status
-      description: Returns current biosignal connection status
       responses:
         "200":
           description: Biosignal status
@@ -64,7 +64,6 @@ paths:
       operationId: getLogs
       tags: [logs]
       summary: Get activity logs
-      description: Returns a list of activity log entries
       responses:
         "200":
           description: List of logs
@@ -74,13 +73,23 @@ paths:
                 type: array
                 items:
                   $ref: "#/components/schemas/LogEntry"
+    delete:
+      operationId: clearLogs
+      tags: [logs]
+      summary: Clear all activity logs
+      responses:
+        "200":
+          description: Logs cleared
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LogsClearedResult"
 
   /logs/summary:
     get:
       operationId: getLogsSummary
       tags: [logs]
       summary: Get logs summary
-      description: Returns summary statistics about activity logs
       responses:
         "200":
           description: Logs summary
@@ -89,6 +98,55 @@ paths:
               schema:
                 $ref: "#/components/schemas/LogsSummary"
 
+  /ai/process:
+    post:
+      operationId: processAiCommand
+      tags: [ai]
+      summary: Process a command through AI
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AiProcessRequest"
+      responses:
+        "200":
+          description: AI processed response
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AiProcessResponse"
+
+  /settings:
+    get:
+      operationId: getSettings
+      tags: [settings]
+      summary: Get current settings
+      responses:
+        "200":
+          description: Settings
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Settings"
+    patch:
+      operationId: updateSettings
+      tags: [settings]
+      summary: Update settings
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SettingsUpdate"
+      responses:
+        "200":
+          description: Updated settings
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Settings"
+
 components:
   schemas:
     HealthStatus:
@@ -96,8 +154,7 @@ components:
       properties:
         status:
           type: string
-      required:
-        - status
+      required: [status]
 
     VoiceStatus:
       type: object
@@ -109,10 +166,7 @@ components:
           type: string
         lastUpdated:
           type: string
-      required:
-        - status
-        - description
-        - lastUpdated
+      required: [status, description, lastUpdated]
 
     BiosignalStatus:
       type: object
@@ -124,13 +178,13 @@ components:
           type: number
         heartRate:
           type: number
+        emgSpike:
+          type: boolean
+        eyeBlink:
+          type: boolean
         lastUpdated:
           type: string
-      required:
-        - status
-        - signalStrength
-        - heartRate
-        - lastUpdated
+      required: [status, signalStrength, heartRate, emgSpike, eyeBlink, lastUpdated]
 
     LogEntry:
       type: object
@@ -144,15 +198,12 @@ components:
           enum: [info, warning, error, success]
         source:
           type: string
-          enum: [voice, biosignal, system]
+          enum: [voice, biosignal, system, command]
         message:
           type: string
-      required:
-        - id
-        - timestamp
-        - level
-        - source
-        - message
+        action:
+          type: string
+      required: [id, timestamp, level, source, message]
 
     LogsSummary:
       type: object
@@ -180,8 +231,59 @@ components:
               type: integer
             system:
               type: integer
-          required: [voice, biosignal, system]
-      required:
-        - total
-        - byLevel
-        - bySource
+            command:
+              type: integer
+          required: [voice, biosignal, system, command]
+      required: [total, byLevel, bySource]
+
+    LogsClearedResult:
+      type: object
+      properties:
+        cleared:
+          type: integer
+      required: [cleared]
+
+    AiProcessRequest:
+      type: object
+      properties:
+        command:
+          type: string
+        context:
+          type: string
+      required: [command]
+
+    AiProcessResponse:
+      type: object
+      properties:
+        action:
+          type: string
+        target:
+          type: string
+        confidence:
+          type: number
+        response:
+          type: string
+        rawCommand:
+          type: string
+      required: [action, target, confidence, response, rawCommand]
+
+    Settings:
+      type: object
+      properties:
+        voiceEnabled:
+          type: boolean
+        biosignalSimEnabled:
+          type: boolean
+        logRetentionCount:
+          type: integer
+      required: [voiceEnabled, biosignalSimEnabled, logRetentionCount]
+
+    SettingsUpdate:
+      type: object
+      properties:
+        voiceEnabled:
+          type: boolean
+        biosignalSimEnabled:
+          type: boolean
+        logRetentionCount:
+          type: integer

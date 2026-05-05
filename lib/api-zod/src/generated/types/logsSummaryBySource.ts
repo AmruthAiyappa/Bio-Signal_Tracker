@@ -10,4 +10,5 @@ export type LogsSummaryBySource = {
   voice: number;
   biosignal: number;
   system: number;
+  command: number;
 };

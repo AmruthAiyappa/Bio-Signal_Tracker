@@ -14,4 +14,5 @@ export interface LogEntry {
   level: LogEntryLevel;
   source: LogEntrySource;
   message: string;
+  action?: string;
 }

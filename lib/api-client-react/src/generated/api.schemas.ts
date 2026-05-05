@@ -39,6 +39,8 @@ export interface BiosignalStatus {
   status: BiosignalStatusStatus;
   signalStrength: number;
   heartRate: number;
+  emgSpike: boolean;
+  eyeBlink: boolean;
   lastUpdated: string;
 }
 
@@ -58,6 +60,7 @@ export const LogEntrySource = {
   voice: "voice",
   biosignal: "biosignal",
   system: "system",
+  command: "command",
 } as const;
 
 export interface LogEntry {
@@ -66,6 +69,7 @@ export interface LogEntry {
   level: LogEntryLevel;
   source: LogEntrySource;
   message: string;
+  action?: string;
 }
 
 export type LogsSummaryByLevel = {
@@ -79,10 +83,40 @@ export type LogsSummaryBySource = {
   voice: number;
   biosignal: number;
   system: number;
+  command: number;
 };
 
 export interface LogsSummary {
   total: number;
   byLevel: LogsSummaryByLevel;
   bySource: LogsSummaryBySource;
+}
+
+export interface LogsClearedResult {
+  cleared: number;
+}
+
+export interface AiProcessRequest {
+  command: string;
+  context?: string;
+}
+
+export interface AiProcessResponse {
+  action: string;
+  target: string;
+  confidence: number;
+  response: string;
+  rawCommand: string;
+}
+
+export interface Settings {
+  voiceEnabled: boolean;
+  biosignalSimEnabled: boolean;
+  logRetentionCount: number;
+}
+
+export interface SettingsUpdate {
+  voiceEnabled?: boolean;
+  biosignalSimEnabled?: boolean;
+  logRetentionCount?: number;
 }

@@ -8,7 +8,6 @@
 import * as zod from "zod";
 
 /**
- * Returns server health status
  * @summary Health check
  */
 export const HealthCheckResponse = zod.object({
@@ -16,7 +15,6 @@ export const HealthCheckResponse = zod.object({
 });
 
 /**
- * Returns current voice system status
  * @summary Get voice system status
  */
 export const GetVoiceStatusResponse = zod.object({
@@ -26,31 +24,38 @@ export const GetVoiceStatusResponse = zod.object({
 });
 
 /**
- * Returns current biosignal connection status
  * @summary Get biosignal status
  */
 export const GetBiosignalStatusResponse = zod.object({
   status: zod.enum(["connected", "waiting", "disconnected", "error"]),
   signalStrength: zod.number(),
   heartRate: zod.number(),
+  emgSpike: zod.boolean(),
+  eyeBlink: zod.boolean(),
   lastUpdated: zod.string(),
 });
 
 /**
- * Returns a list of activity log entries
  * @summary Get activity logs
  */
 export const GetLogsResponseItem = zod.object({
   id: zod.string(),
   timestamp: zod.string(),
   level: zod.enum(["info", "warning", "error", "success"]),
-  source: zod.enum(["voice", "biosignal", "system"]),
+  source: zod.enum(["voice", "biosignal", "system", "command"]),
   message: zod.string(),
+  action: zod.string().optional(),
 });
 export const GetLogsResponse = zod.array(GetLogsResponseItem);
 
 /**
- * Returns summary statistics about activity logs
+ * @summary Clear all activity logs
+ */
+export const ClearLogsResponse = zod.object({
+  cleared: zod.number(),
+});
+
+/**
  * @summary Get logs summary
  */
 export const GetLogsSummaryResponse = zod.object({
@@ -65,5 +70,46 @@ export const GetLogsSummaryResponse = zod.object({
     voice: zod.number(),
     biosignal: zod.number(),
     system: zod.number(),
+    command: zod.number(),
   }),
+});
+
+/**
+ * @summary Process a command through AI
+ */
+export const ProcessAiCommandBody = zod.object({
+  command: zod.string(),
+  context: zod.string().optional(),
+});
+
+export const ProcessAiCommandResponse = zod.object({
+  action: zod.string(),
+  target: zod.string(),
+  confidence: zod.number(),
+  response: zod.string(),
+  rawCommand: zod.string(),
+});
+
+/**
+ * @summary Get current settings
+ */
+export const GetSettingsResponse = zod.object({
+  voiceEnabled: zod.boolean(),
+  biosignalSimEnabled: zod.boolean(),
+  logRetentionCount: zod.number(),
+});
+
+/**
+ * @summary Update settings
+ */
+export const UpdateSettingsBody = zod.object({
+  voiceEnabled: zod.boolean().optional(),
+  biosignalSimEnabled: zod.boolean().optional(),
+  logRetentionCount: zod.number().optional(),
+});
+
+export const UpdateSettingsResponse = zod.object({
+  voiceEnabled: zod.boolean(),
+  biosignalSimEnabled: zod.boolean(),
+  logRetentionCount: zod.number(),
 });

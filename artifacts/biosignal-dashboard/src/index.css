@@ -66,6 +66,7 @@
   --radius-xl: calc(var(--radius) + 4px);
   
   --animate-breathe: breathing 4s ease-in-out infinite;
+  --animate-waveform: waveform 1s ease-in-out infinite;
 }
 
 @keyframes breathing {
@@ -77,6 +78,11 @@
     opacity: 1;
     transform: scale(1.05);
   }
+}
+
+@keyframes waveform {
+  0%, 100% { height: 10%; }
+  50% { height: 100%; }
 }
 
 /* LIGHT MODE */

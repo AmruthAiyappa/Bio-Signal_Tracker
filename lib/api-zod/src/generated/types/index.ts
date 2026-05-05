@@ -6,14 +6,19 @@
  * OpenAPI spec version: 0.1.0
  */
 
+export * from "./aiProcessRequest";
+export * from "./aiProcessResponse";
 export * from "./biosignalStatus";
 export * from "./biosignalStatusStatus";
 export * from "./healthStatus";
 export * from "./logEntry";
 export * from "./logEntryLevel";
 export * from "./logEntrySource";
+export * from "./logsClearedResult";
 export * from "./logsSummary";
 export * from "./logsSummaryByLevel";
 export * from "./logsSummaryBySource";
+export * from "./settings";
+export * from "./settingsUpdate";
 export * from "./voiceStatus";
 export * from "./voiceStatusStatus";

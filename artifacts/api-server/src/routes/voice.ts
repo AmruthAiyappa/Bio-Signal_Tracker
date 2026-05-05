@@ -1,25 +1,26 @@
 import { Router, type IRouter } from "express";
 import { GetVoiceStatusResponse } from "@workspace/api-zod";
+import { getVoiceState } from "../lib/store.js";
 
 const router: IRouter = Router();
 
-let voiceState: "idle" | "listening" | "processing" | "error" = "idle";
+const descriptions: Record<string, string> = {
+  idle: "Voice system is ready and waiting for input.",
+  listening: "Actively listening for biosignal-triggered voice commands.",
+  processing: "Processing voice command...",
+  error: "Voice system encountered an error.",
+};
 
 router.get("/voice/status", async (req, res): Promise<void> => {
   req.log.info("Fetching voice status");
-  const response = GetVoiceStatusResponse.parse({
-    status: voiceState,
-    description:
-      voiceState === "idle"
-        ? "Voice system is ready and waiting for input."
-        : voiceState === "listening"
-          ? "Actively listening for biosignal-triggered voice commands."
-          : voiceState === "processing"
-            ? "Processing voice command..."
-            : "Voice system encountered an error.",
-    lastUpdated: new Date().toISOString(),
-  });
-  res.json(response);
+  const status = getVoiceState();
+  res.json(
+    GetVoiceStatusResponse.parse({
+      status,
+      description: descriptions[status] ?? `Status: ${status}`,
+      lastUpdated: new Date().toISOString(),
+    }),
+  );
 });
 
 export default router;

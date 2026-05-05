@@ -1,0 +1,237 @@
+You are enhancing an existing full-stack project:
+
+"Biosignal Driven Human Computer Interface"
+
+The project already has:
+
+* Next.js frontend dashboard
+* Node.js Express backend
+* Basic API endpoints
+
+GOAL:
+Upgrade this project with advanced, real-world, interactive features.
+
+STRICT RULES:
+
+* Keep code clean and modular
+* Do NOT break existing functionality
+* Add features incrementally
+* Ensure everything runs without errors
+
+---
+
+## PART 1 — REAL-TIME SYSTEM (IMPORTANT)
+
+1. Add WebSocket support using Socket.IO
+
+Backend:
+
+* Install socket.io
+* Setup WebSocket server
+
+Frontend:
+
+* Install socket.io-client
+* Connect to backend
+
+Function:
+
+* Send real-time updates for:
+
+  * voice status
+  * biosignal status
+  * logs
+
+---
+
+## PART 2 — LIVE DASHBOARD (AUTO UPDATE)
+
+Replace static data with real-time data:
+
+* Voice status updates dynamically
+* Biosignal status updates dynamically
+* Logs update live (append new events)
+
+Add:
+
+* "Live" indicator (green dot)
+* Timestamp for logs
+
+---
+
+## PART 3 — VOICE COMMAND SYSTEM (REAL)
+
+Implement voice recognition:
+
+Frontend:
+
+* Use Web Speech API (browser-based)
+
+Features:
+
+* Start/Stop listening button
+* Recognize commands:
+
+  * "open youtube"
+  * "scroll down"
+  * "click"
+
+Map commands to actions:
+
+* window.scroll
+* window.open
+* simulate click events
+
+Display:
+
+* Current spoken command
+* Listening state
+
+---
+
+## PART 4 — COMMAND PROCESSOR (SMART)
+
+Create logic layer:
+
+File:
+utils/commandProcessor.ts
+
+Features:
+
+* Parse text commands
+* Map to actions
+* Return structured response
+
+Example:
+Input: "open youtube"
+Output:
+{ action: "open", target: "youtube" }
+
+---
+
+## PART 5 — ACTIVITY LOGGING SYSTEM
+
+Enhance logs:
+
+* Store logs in backend memory
+* Include:
+
+  * timestamp
+  * action
+  * status
+
+Frontend:
+
+* Show logs with:
+
+  * time
+  * color coding
+
+---
+
+## PART 6 — USER SETTINGS PANEL
+
+Add new UI panel:
+
+Settings:
+
+* Toggle voice on/off
+* Toggle biosignal simulation
+* Clear logs button
+
+---
+
+## PART 7 — BIOSIGNAL SIMULATION ENGINE
+
+Backend:
+
+Create simulated signals:
+
+* Random EMG spikes
+* Eye blink events
+* Signal strength values
+
+Send via WebSocket
+
+Frontend:
+
+* Show:
+
+  * signal strength bar
+  * blink detection
+
+---
+
+## PART 8 — KEYBOARD & MOUSE CONTROL
+
+Implement control layer:
+
+Frontend:
+
+* Map commands to:
+
+  * scroll
+  * click
+  * navigation
+
+Optional:
+
+* Simulate cursor movement visually
+
+---
+
+## PART 9 — UI IMPROVEMENTS
+
+Enhance dashboard:
+
+* Add animations (simple transitions)
+* Add status badges
+* Add loading states
+* Add error states
+
+---
+
+## PART 10 — FUTURE AI HOOK (IMPORTANT)
+
+Prepare integration:
+
+Backend:
+
+* Add endpoint:
+  POST /api/ai/process
+
+Frontend:
+
+* Send commands to AI endpoint
+
+Placeholder:
+
+* Return mock intelligent response
+
+---
+
+## FINAL OUTPUT REQUIREMENTS
+
+Show:
+
+* Updated frontend components
+* WebSocket setup
+* Backend server updates
+* Command processor logic
+
+Ensure:
+
+* No errors
+* Real-time updates working
+* Voice commands working
+
+---
+
+## END GOAL
+
+A real-time, intelligent, interactive system that:
+✔ Feels like a real product
+✔ Demonstrates AI + HCI
+✔ Is demo-ready and impressive
+
+---

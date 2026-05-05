@@ -11,5 +11,7 @@ export interface BiosignalStatus {
   status: BiosignalStatusStatus;
   signalStrength: number;
   heartRate: number;
+  emgSpike: boolean;
+  eyeBlink: boolean;
   lastUpdated: string;
 }
