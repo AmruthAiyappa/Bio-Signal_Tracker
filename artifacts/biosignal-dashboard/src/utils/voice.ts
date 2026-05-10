@@ -12,19 +12,29 @@ const NOISE_WORDS = [
 // Accept nearly everything — Chrome/Indian English often returns 0 confidence
 const CONFIDENCE_THRESHOLD = 0.0;
 
-// Common mis-recognitions (Indian English accent + generic) → corrected forms
+// Common mis-recognitions → corrected forms.
+// Ordered most-specific first so broader patterns don't shadow narrower ones.
 const PHONETIC_CORRECTIONS: [RegExp, string][] = [
-  // Scroll
+  // ── "github" mis-hearings (very common without en-IN) ───────────────────
+  [/\bget\s+her\b/gi, "github"],
+  [/\bget\s+hub\b/gi, "github"],
+  [/\bgit\s*her\b/gi, "github"],
+  [/\bgit\s*herb\b/gi, "github"],
+  [/\bget\s+help\b/gi, "github"],   // another common mis-hear
+  [/\bgit\s*hub\b/gi, "github"],
+
+  // ── "stop" prefix dropped (leading sibilant issue) ───────────────────────
+  [/\btop\s+listen(?:ing)?\b/gi, "stop listening"],
+  [/\btop\s+record(?:ing)?\b/gi, "stop listening"],
+  [/\btop\s+voice\b/gi, "stop voice"],
+
+  // ── Scroll ───────────────────────────────────────────────────────────────
   [/\bscrawl\b/gi, "scroll"],
   [/\bscrow\b/gi, "scroll"],
-  [/\bscroll\s+down\b/gi, "scroll down"],
-  [/\bscroll\s+up\b/gi, "scroll up"],
 
-  // Sites
+  // ── Sites ────────────────────────────────────────────────────────────────
   [/\bu\s*tube\b/gi, "youtube"],
   [/\byou\s*tube\b/gi, "youtube"],
-  [/\bgit\s*hub\b/gi, "github"],
-  [/\bgit\s*hubs?\b/gi, "github"],
   [/\bwiki\b/gi, "wikipedia"],
   [/\bgee\s*mail\b/gi, "gmail"],
   [/\bchat\s*g\s*p\s*t\b/gi, "chatgpt"],
@@ -34,30 +44,21 @@ const PHONETIC_CORRECTIONS: [RegExp, string][] = [
   [/\bspot\s*ify\b/gi, "spotify"],
   [/\bred\s*dit\b/gi, "reddit"],
   [/\bex\.com\b/gi, "twitter"],
-  [/\btwitter\b/gi, "twitter"],
   [/\blinked\s*in\b/gi, "linkedin"],
-  [/\bin\s*sta\s*gram\b/gi, "instagram"],
-  [/\bin\s*sta\b/gi, "instagram"],
-  [/\bamazon\s*\.?\s*in\b/gi, "amazon"],
-  [/\bstack\s*overflow\b/gi, "stackoverflow"],
   [/\bstack\s*over\s*flow\b/gi, "stackoverflow"],
+  [/\bstack\s*overflow\b/gi, "stackoverflow"],
 
-  // Navigation
-  [/\bgo\s+back\b/gi, "go back"],
-  [/\bgo\s+forward\b/gi, "go forward"],
-  [/\bnew\s+tab\b/gi, "new tab"],
-  [/\bclose\s+tab\b/gi, "close tab"],
+  // ── Navigation / controls ─────────────────────────────────────────────────
   [/\bfull\s*-?\s*screen\b/gi, "fullscreen"],
   [/\bvol(?:ume)?\s+up\b/gi, "volume up"],
   [/\bvol(?:ume)?\s+down\b/gi, "volume down"],
   [/\bun\s*-?\s*mute\b/gi, "unmute"],
-
-  // Dashboard
-  [/\bclear\s+log[s]?\b/gi, "clear logs"],
-  [/\bshow\s+setting[s]?\b/gi, "show settings"],
+  [/\bnew\s+tab\b/gi, "new tab"],
+  [/\bclose\s+tab\b/gi, "close tab"],
+  [/\breload\b/gi, "refresh"],
   [/\bstop\s+record(?:ing)?\b/gi, "stop listening"],
 
-  // Time / date variants
+  // ── Time / date ───────────────────────────────────────────────────────────
   [/\bwhat(?:'s| is)\s+(?:the\s+)?time\b/gi, "what time"],
   [/\bwhat(?:'s| is)\s+(?:the\s+)?date\b/gi, "what date"],
   [/\bwhat(?:'s| is)\s+today(?:'s)?\s+date\b/gi, "what date"],
@@ -66,13 +67,9 @@ const PHONETIC_CORRECTIONS: [RegExp, string][] = [
   [/\bcurrent\s+time\b/gi, "what time"],
   [/\btoday(?:'s)?\s+date\b/gi, "what date"],
 
-  // Currency / India specific
-  [/\brupee[s]?\b/gi, "rupees"],
-  [/\bin(?:r|dian)?\s+rupee[s]?\b/gi, "rupees"],
-  [/\bdollar\s+to\s+rupee[s]?\b/gi, "dollar to rupees"],
-  [/\bdollar\s+in\s+rupee[s]?\b/gi, "dollar to rupees"],
+  // ── Currency / India ──────────────────────────────────────────────────────
+  [/\bdollar\s+(?:to|in)\s+rupees?\b/gi, "dollar to rupees"],
   [/\busd\s+to\s+inr\b/gi, "dollar to rupees"],
-  [/\bcurrency\b/gi, "currency"],
 ];
 
 export function normalizeTranscript(raw: string): string {
@@ -116,7 +113,7 @@ function buildRecognition(): AnyRecognition {
   r.continuous = true;       // keep listening across utterances
   r.interimResults = false;  // only process final results
   r.maxAlternatives = 5;     // more alternatives = better chance of correct match
-  r.lang = "en-IN";          // Indian English — better accent recognition
+  r.lang = "en-US";          // en-US has better acoustic model for proper nouns
 
   r.onstart = () => {
     isListening = true;

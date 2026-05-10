@@ -402,9 +402,21 @@ const RULES: CommandRule[] = [
 
   // ── Search ─────────────────────────────────────────────────────────────
   {
-    patterns: [/\bsearch\s+(?:for\s+)?(.+)/],
+    // Matches "search for X", "search X", "look up X", "look for X", "find X",
+    // "google X", "google for X" — handles cases where "search for" prefix
+    // is dropped by the recognition engine mid-utterance
+    patterns: [
+      /\bsearch\s+(?:for\s+)?(.+)/,
+      /\blook\s+(?:up|for)\s+(.+)/,
+      /\bfind\s+(?:me\s+)?(.+)/,
+      /\bgoogle\s+(?:for\s+)?(.+)/,
+    ],
     handler: (lower) => {
-      const m = lower.match(/\bsearch\s+(?:for\s+)?(.+)/);
+      const m =
+        lower.match(/\bsearch\s+(?:for\s+)?(.+)/) ??
+        lower.match(/\blook\s+(?:up|for)\s+(.+)/) ??
+        lower.match(/\bfind\s+(?:me\s+)?(.+)/) ??
+        lower.match(/\bgoogle\s+(?:for\s+)?(.+)/);
       const query = m?.[1]?.trim() ?? lower;
       return {
         action: "open",

@@ -67,7 +67,6 @@ export default function Dashboard() {
   const [transcript, setTranscript] = useState("");
   const [aiResponse, setAiResponse] = useState("");
   const [aiConfidence, setAiConfidence] = useState<number | null>(null);
-  const [lastOpenUrl, setLastOpenUrl] = useState<string | null>(null);
   
   // Biosignal history for sparkline
   const bpmHistoryRef = useRef<number[]>([]);
@@ -151,7 +150,6 @@ export default function Dashboard() {
     setTranscript("");
     setAiResponse("");
     setAiConfidence(null);
-    setLastOpenUrl(null);
     socket.emit("voice:setStatus", "listening");
     startListening(
       (text) => {
@@ -164,19 +162,12 @@ export default function Dashboard() {
           stopListening();
           setAiResponse(cmd.response);
           setAiConfidence(null);
-          setLastOpenUrl(null);
           socket.emit("voice:setStatus", "idle");
           return;
         }
 
-        // For "open" commands: try window.open and also store the URL for the clickable fallback link
-        if (cmd.action === "open") {
-          setLastOpenUrl(cmd.target);
-          window.open(cmd.target, "_blank", "noopener,noreferrer");
-        } else {
-          setLastOpenUrl(null);
-          executeCommand(cmd);
-        }
+        // Execute the command (opens URLs, scrolls, etc.)
+        executeCommand(cmd);
 
         socket.emit("voice:setStatus", "processing");
 
@@ -502,18 +493,6 @@ export default function Dashboard() {
                           <span className="text-[10px] text-muted-foreground uppercase font-bold tracking-widest block mb-1">AI Response</span>
                           <p className="text-sm text-secondary">{aiResponse}</p>
 
-                          {/* Clickable link fallback when window.open is popup-blocked */}
-                          {lastOpenUrl && (
-                            <a
-                              href={lastOpenUrl}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="mt-2 flex items-center gap-1 text-xs text-primary underline underline-offset-2 break-all hover:text-primary/80 transition-colors"
-                            >
-                              ↗ Click to open: {lastOpenUrl}
-                            </a>
-                          )}
-                          
                           {aiConfidence !== null && (
                             <div className="mt-3">
                               <div className="flex justify-between items-center mb-1">
