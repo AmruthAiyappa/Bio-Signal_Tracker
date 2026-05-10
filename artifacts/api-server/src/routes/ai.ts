@@ -8,43 +8,186 @@ import { broadcastLogAppend } from "../lib/socketio.js";
 
 const router: IRouter = Router();
 
+// ---------------------------------------------------------------------------
+// Noise-reduction helpers (mirrors client-side normalizeTranscript)
+// ---------------------------------------------------------------------------
+const NOISE_WORDS = [
+  "um", "uh", "er", "ah", "eh", "hmm", "hm",
+  "please", "can you", "could you", "would you",
+  "hey", "okay", "ok", "alright", "now", "just",
+  "actually", "basically", "so", "well", "like",
+  "system", "computer", "hello",
+];
+
+const PHONETIC_CORRECTIONS: [RegExp, string][] = [
+  [/\bscrawl\b/gi, "scroll"],
+  [/\bscrow\b/gi, "scroll"],
+  [/\bu\s*tube\b/gi, "youtube"],
+  [/\bgit\s*hub\b/gi, "github"],
+  [/\bwiki\b/gi, "wikipedia"],
+  [/\bgee\s*mail\b/gi, "gmail"],
+  [/\bchat\s*g\s*p\s*t\b/gi, "chatgpt"],
+  [/\bnet\s*flix\b/gi, "netflix"],
+  [/\bspot\s*ify\b/gi, "spotify"],
+  [/\bred\s*dit\b/gi, "reddit"],
+  [/\bfull[-\s]?screen\b/gi, "fullscreen"],
+  [/\bvol(?:ume)?\s+up\b/gi, "volume up"],
+  [/\bvol(?:ume)?\s+down\b/gi, "volume down"],
+  [/\bun-?mute\b/gi, "unmute"],
+  [/\bnew\s+tab\b/gi, "new tab"],
+  [/\bclose\s+tab\b/gi, "close tab"],
+  [/\breload\b/gi, "refresh"],
+];
+
+function normalize(raw: string): string {
+  let text = raw.toLowerCase().trim();
+  for (const [p, r] of PHONETIC_CORRECTIONS) text = text.replace(p, r);
+  for (const w of NOISE_WORDS) {
+    text = text.replace(new RegExp(`(?:^|\\s)${w}(?:\\s|$)`, "gi"), " ");
+  }
+  return text.replace(/\s+/g, " ").trim();
+}
+
+// ---------------------------------------------------------------------------
+// Site map
+// ---------------------------------------------------------------------------
+const SITE_MAP: Record<string, string> = {
+  youtube: "https://youtube.com",
+  google: "https://google.com",
+  github: "https://github.com",
+  gmail: "https://mail.google.com",
+  wikipedia: "https://wikipedia.org",
+  chatgpt: "https://chat.openai.com",
+  netflix: "https://netflix.com",
+  spotify: "https://open.spotify.com",
+  reddit: "https://reddit.com",
+  twitter: "https://twitter.com",
+  instagram: "https://instagram.com",
+  linkedin: "https://linkedin.com",
+  maps: "https://maps.google.com",
+  drive: "https://drive.google.com",
+  docs: "https://docs.google.com",
+  translate: "https://translate.google.com",
+  news: "https://news.google.com",
+  weather: "https://weather.com",
+  amazon: "https://amazon.com",
+  stackoverflow: "https://stackoverflow.com",
+  replit: "https://replit.com",
+};
+
 interface CommandMapping {
   action: string;
   target: string;
   response: string;
 }
 
-function parseCommand(command: string): CommandMapping {
-  const lower = command.toLowerCase().trim();
+function parseCommand(raw: string): CommandMapping {
+  const t = normalize(raw);
 
-  if (lower.includes("youtube")) {
-    return { action: "open", target: "youtube", response: "Opening YouTube in a new tab." };
+  // Navigation
+  if (/\bgo\s+back\b|\bback\b|\bprevious\s+page\b/.test(t))
+    return { action: "navigate", target: "back", response: "Navigating back." };
+  if (/\bgo\s+forward\b|\bforward\b|\bnext\s+page\b/.test(t))
+    return { action: "navigate", target: "forward", response: "Navigating forward." };
+  if (/\brefresh\b/.test(t))
+    return { action: "navigate", target: "refresh", response: "Refreshing the page." };
+  if (/\bnew\s+tab\b/.test(t))
+    return { action: "tab", target: "new", response: "Opening a new tab." };
+  if (/\bclose\s+tab\b/.test(t))
+    return { action: "tab", target: "close", response: "Closing the current tab." };
+
+  // Scroll
+  if (/\bscroll\s+to\s+top\b|\bjump\s+to\s+top\b|\btop\s+of\s+page\b/.test(t))
+    return { action: "scroll", target: "top", response: "Scrolling to top." };
+  if (/\bscroll\s+to\s+bottom\b|\bjump\s+to\s+bottom\b|\bbottom\s+of\s+page\b/.test(t))
+    return { action: "scroll", target: "bottom", response: "Scrolling to bottom." };
+  if (/\bscroll\s+down\b|\bpage\s+down\b|\bmove\s+down\b|\bgo\s+down\b/.test(t))
+    return { action: "scroll", target: "down", response: "Scrolling down." };
+  if (/\bscroll\s+up\b|\bpage\s+up\b|\bmove\s+up\b|\bgo\s+up\b/.test(t))
+    return { action: "scroll", target: "up", response: "Scrolling up." };
+
+  // Click / select
+  if (/\bselect\s+all\b|\bhighlight\s+all\b/.test(t))
+    return { action: "selectAll", target: "document", response: "Selecting all." };
+  if (/\bcopy\b/.test(t))
+    return { action: "copy", target: "selection", response: "Copying selection." };
+  if (/\bpaste\b/.test(t))
+    return { action: "paste", target: "cursor", response: "Paste dispatched." };
+  if (/\bclick\b|\bpress\b|\btap\b/.test(t))
+    return { action: "click", target: "focused", response: "Click dispatched." };
+
+  // Zoom
+  if (/\bzoom\s+in\b|\bmake\s+(?:it\s+)?bigger\b|\bincrease\s+zoom\b/.test(t))
+    return { action: "zoom", target: "in", response: "Zooming in." };
+  if (/\bzoom\s+out\b|\bmake\s+(?:it\s+)?smaller\b|\bdecrease\s+zoom\b/.test(t))
+    return { action: "zoom", target: "out", response: "Zooming out." };
+  if (/\breset\s+zoom\b|\bdefault\s+zoom\b/.test(t))
+    return { action: "zoom", target: "reset", response: "Resetting zoom." };
+  if (/\bfull\s*screen\b|\bfullscreen\b|\bmaximize\b/.test(t))
+    return { action: "fullscreen", target: "toggle", response: "Toggling fullscreen." };
+
+  // Media
+  if (/\bvolume\s+up\b|\blouder\b|\bincrease\s+volume\b/.test(t))
+    return { action: "media", target: "volume_up", response: "Increasing volume." };
+  if (/\bvolume\s+down\b|\bquieter\b|\bdecrease\s+volume\b/.test(t))
+    return { action: "media", target: "volume_down", response: "Decreasing volume." };
+  if (/\bunmute\b/.test(t))
+    return { action: "media", target: "unmute", response: "Unmuting audio." };
+  if (/\bmute\b|\bsilence\b/.test(t))
+    return { action: "media", target: "mute", response: "Muting audio." };
+  if (/\bplay\b|\bresume\b/.test(t))
+    return { action: "media", target: "play", response: "Playing media." };
+  if (/\bpause\b/.test(t))
+    return { action: "media", target: "pause", response: "Pausing media." };
+
+  // Time / date info
+  if (/\bwhat\s+time\b|\bcurrent\s+time\b/.test(t)) {
+    const time = new Date().toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit" });
+    return { action: "info", target: "time", response: `Current time: ${time}.` };
   }
-  if (lower.includes("scroll down")) {
-    return { action: "scroll", target: "down", response: "Scrolling down the page." };
+  if (/\bwhat\s+(?:is\s+the\s+)?date\b|\btoday(?:'s)?\s+date\b/.test(t)) {
+    const date = new Date().toLocaleDateString("en-US", { weekday: "long", year: "numeric", month: "long", day: "numeric" });
+    return { action: "info", target: "date", response: `Today is ${date}.` };
   }
-  if (lower.includes("scroll up")) {
-    return { action: "scroll", target: "up", response: "Scrolling up the page." };
+
+  // Dashboard actions
+  if (/\bclear\s+logs?\b|\breset\s+logs?\b/.test(t))
+    return { action: "dashboard", target: "clear_logs", response: "Clearing activity logs." };
+  if (/\bshow\s+settings?\b|\bopen\s+settings?\b/.test(t))
+    return { action: "dashboard", target: "show_settings", response: "Showing settings panel." };
+  if (/\btoggle\s+sim(?:ulation)?\b/.test(t))
+    return { action: "dashboard", target: "toggle_sim", response: "Toggling biosignal simulation." };
+  if (/\btoggle\s+voice\b|\benable\s+voice\b|\bdisable\s+voice\b/.test(t))
+    return { action: "dashboard", target: "toggle_voice", response: "Toggling voice system." };
+  if (/\bstop\s+listen(?:ing)?\b|\bstop\s+voice\b|\bgo\s+(?:to\s+)?idle\b/.test(t))
+    return { action: "voice", target: "idle", response: "Returning to idle." };
+
+  // Search
+  const searchMatch = t.match(/\bsearch\s+(?:for\s+)?(.+)/);
+  if (searchMatch) {
+    const q = searchMatch[1].trim();
+    return { action: "open", target: `https://google.com/search?q=${encodeURIComponent(q)}`, response: `Searching for "${q}".` };
   }
-  if (lower.includes("click")) {
-    return { action: "click", target: "element", response: "Simulating click event on focused element." };
+
+  // Named sites
+  for (const [site, url] of Object.entries(SITE_MAP)) {
+    if (new RegExp(`\\b(?:open\\s+)?${site}\\b`).test(t)) {
+      return { action: "open", target: url, response: `Opening ${site}.` };
+    }
   }
-  if (lower.includes("open ")) {
-    const target = lower.replace("open ", "").trim();
-    return { action: "open", target, response: `Attempting to open: ${target}.` };
-  }
-  if (lower.includes("navigate") || lower.includes("go to")) {
-    const target = lower.replace(/(navigate|go to)\s*/i, "").trim();
-    return { action: "navigate", target, response: `Navigating to: ${target}.` };
-  }
-  if (lower.includes("stop") || lower.includes("idle")) {
-    return { action: "voice", target: "idle", response: "Returning voice interface to idle." };
+
+  // Generic open
+  const openMatch = t.match(/\bopen\s+(.+)/);
+  if (openMatch) {
+    const raw2 = openMatch[1].trim();
+    const url = raw2.includes(".") ? `https://${raw2}` : `https://${raw2}.com`;
+    return { action: "open", target: url, response: `Opening ${raw2}.` };
   }
 
   return {
     action: "unknown",
-    target: command,
-    response: `Command not recognized: "${command}". Passing to AI queue.`,
+    target: raw,
+    response: `Command not recognized: "${raw}".`,
   };
 }
 
@@ -57,17 +200,18 @@ router.post("/ai/process", async (req, res): Promise<void> => {
 
   const { command } = parsed.data;
   const mapping = parseCommand(command);
-  const confidence = mapping.action === "unknown" ? 0.3 : 0.85 + Math.random() * 0.1;
+  const confidence =
+    mapping.action === "unknown" ? 0.28 : 0.85 + Math.random() * 0.12;
 
   const entry = appendLog(
-    "info",
+    mapping.action === "unknown" ? "warning" : "success",
     "command",
-    `AI processed: "${command}" → ${mapping.action}(${mapping.target})`,
+    `CMD "${command}" → ${mapping.action}(${mapping.target})`,
     mapping.action,
   );
   broadcastLogAppend(entry);
 
-  req.log.info({ command, action: mapping.action }, "AI command processed");
+  req.log.info({ command, action: mapping.action, target: mapping.target }, "Command processed");
 
   res.json(
     ProcessAiCommandResponse.parse({
