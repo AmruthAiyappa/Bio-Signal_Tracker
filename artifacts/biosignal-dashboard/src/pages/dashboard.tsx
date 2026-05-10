@@ -67,6 +67,7 @@ export default function Dashboard() {
   const [transcript, setTranscript] = useState("");
   const [aiResponse, setAiResponse] = useState("");
   const [aiConfidence, setAiConfidence] = useState<number | null>(null);
+  const [lastOpenUrl, setLastOpenUrl] = useState<string | null>(null);
   
   // Biosignal history for sparkline
   const bpmHistoryRef = useRef<number[]>([]);
@@ -150,13 +151,33 @@ export default function Dashboard() {
     setTranscript("");
     setAiResponse("");
     setAiConfidence(null);
+    setLastOpenUrl(null);
     socket.emit("voice:setStatus", "listening");
     startListening(
       (text) => {
         setTranscript(text);
         const cmd = processCommand(text);
-        executeCommand(cmd);
         socket.emit("command:execute", { command: text, ...cmd });
+
+        // Handle "stop listening" immediately — don't send to AI, don't re-enable mic
+        if (cmd.action === "voice" && cmd.target === "idle") {
+          stopListening();
+          setAiResponse(cmd.response);
+          setAiConfidence(null);
+          setLastOpenUrl(null);
+          socket.emit("voice:setStatus", "idle");
+          return;
+        }
+
+        // For "open" commands: try window.open and also store the URL for the clickable fallback link
+        if (cmd.action === "open") {
+          setLastOpenUrl(cmd.target);
+          window.open(cmd.target, "_blank", "noopener,noreferrer");
+        } else {
+          setLastOpenUrl(null);
+          executeCommand(cmd);
+        }
+
         socket.emit("voice:setStatus", "processing");
 
         processAi.mutate({ data: { command: text, context: "dashboard" } }, {
@@ -170,7 +191,6 @@ export default function Dashboard() {
           },
           onError: () => {
             setAiResponse("Command processed locally.");
-            // Stay in listening mode even on AI backend error
             if (getIsListening()) {
               socket.emit("voice:setStatus", "listening");
             }
@@ -179,11 +199,9 @@ export default function Dashboard() {
       },
       (state) => {
         // Only propagate genuine terminal states — ignore transient idle gaps
-        // that occur between utterances in continuous mode
         if (state === "error") {
           socket.emit("voice:setStatus", "error");
         } else if (state === "idle" && !getIsListening()) {
-          // Recognition truly stopped (user pressed Stop)
           socket.emit("voice:setStatus", "idle");
         }
       }
@@ -483,6 +501,18 @@ export default function Dashboard() {
                         <div className="bg-background border border-border p-3 rounded-md">
                           <span className="text-[10px] text-muted-foreground uppercase font-bold tracking-widest block mb-1">AI Response</span>
                           <p className="text-sm text-secondary">{aiResponse}</p>
+
+                          {/* Clickable link fallback when window.open is popup-blocked */}
+                          {lastOpenUrl && (
+                            <a
+                              href={lastOpenUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="mt-2 flex items-center gap-1 text-xs text-primary underline underline-offset-2 break-all hover:text-primary/80 transition-colors"
+                            >
+                              ↗ Click to open: {lastOpenUrl}
+                            </a>
+                          )}
                           
                           {aiConfidence !== null && (
                             <div className="mt-3">

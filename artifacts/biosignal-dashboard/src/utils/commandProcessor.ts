@@ -389,6 +389,8 @@ const RULES: CommandRule[] = [
       /\bstop\s+voice\b/,
       /\bdeactivate\s+voice\b/,
       /\bgo\s+(?:to\s+)?idle\b/,
+      /^\s*stop\s*$/,
+      /\bstop\s+(?:the\s+)?mic(?:rophone)?\b/,
     ],
     handler: () => ({
       action: "voice",
