@@ -30,7 +30,7 @@ import {
   HelpCircle
 } from "lucide-react";
 import { LineChart, Line, ResponsiveContainer } from "recharts";
-import { startListening, stopListening, isSupported } from "../utils/voice";
+import { startListening, stopListening, isSupported, getIsListening } from "../utils/voice";
 import { processCommand, executeCommand, COMMAND_EXAMPLES } from "../utils/commandProcessor";
 import { useSocket, BiosignalFrame, VoiceUpdate, LogsSummaryUpdate } from "../hooks/useSocket";
 
@@ -158,21 +158,32 @@ export default function Dashboard() {
         executeCommand(cmd);
         socket.emit("command:execute", { command: text, ...cmd });
         socket.emit("voice:setStatus", "processing");
-        
+
         processAi.mutate({ data: { command: text, context: "dashboard" } }, {
           onSuccess: (res) => {
             setAiResponse(res.response);
             setAiConfidence(res.confidence ?? null);
-            socket.emit("voice:setStatus", "idle");
+            // Stay in listening mode — mic is still active
+            if (getIsListening()) {
+              socket.emit("voice:setStatus", "listening");
+            }
           },
           onError: () => {
-            setAiResponse("Failed to process command.");
-            socket.emit("voice:setStatus", "idle");
+            setAiResponse("Command processed locally.");
+            // Stay in listening mode even on AI backend error
+            if (getIsListening()) {
+              socket.emit("voice:setStatus", "listening");
+            }
           }
         });
       },
       (state) => {
-        if (state === "idle" && voice.status !== "processing") {
+        // Only propagate genuine terminal states — ignore transient idle gaps
+        // that occur between utterances in continuous mode
+        if (state === "error") {
+          socket.emit("voice:setStatus", "error");
+        } else if (state === "idle" && !getIsListening()) {
+          // Recognition truly stopped (user pressed Stop)
           socket.emit("voice:setStatus", "idle");
         }
       }

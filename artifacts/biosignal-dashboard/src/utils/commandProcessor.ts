@@ -266,20 +266,84 @@ const RULES: CommandRule[] = [
     }),
   },
 
-  // ── Time & info ───────────────────────────────────────────────────────────
+  // ── Time & info (India / IST) ──────────────────────────────────────────────
   {
-    patterns: [/\bwhat\s+time\b/, /\bcurrent\s+time\b/, /\btell\s+me\s+the\s+time\b/],
+    patterns: [
+      /\bwhat\s+time\b/,
+      /\bcurrent\s+time\b/,
+      /\btell\s+me\s+the\s+time\b/,
+      /\btime\s+now\b/,
+      /\bwhat\s+is\s+the\s+time\b/,
+    ],
     handler: () => {
-      const t = new Date().toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit" });
-      return { action: "info", target: "time", label: "What Time", response: `Current time: ${t}.` };
+      const t = new Date().toLocaleTimeString("en-IN", {
+        hour: "2-digit", minute: "2-digit", second: "2-digit",
+        timeZone: "Asia/Kolkata", hour12: true,
+      });
+      return { action: "info", target: "time", label: "What Time (IST)", response: `Current time in India (IST): ${t}.` };
     },
   },
   {
-    patterns: [/\bwhat\s+(?:is\s+the\s+)?date\b/, /\btoday(?:'s)?\s+date\b/, /\btell\s+me\s+the\s+date\b/],
+    patterns: [
+      /\bwhat\s+(?:is\s+the\s+)?date\b/,
+      /\btoday(?:'s)?\s+date\b/,
+      /\btell\s+me\s+the\s+date\b/,
+      /\bwhat(?:'s)?\s+today\b/,
+    ],
     handler: () => {
-      const d = new Date().toLocaleDateString("en-US", { weekday: "long", year: "numeric", month: "long", day: "numeric" });
-      return { action: "info", target: "date", label: "What Date", response: `Today is ${d}.` };
+      const d = new Date().toLocaleDateString("en-IN", {
+        weekday: "long", year: "numeric", month: "long", day: "numeric",
+        timeZone: "Asia/Kolkata",
+      });
+      return { action: "info", target: "date", label: "What Date", response: `Today in India is ${d}.` };
     },
+  },
+  {
+    patterns: [
+      /\bcurrency\s+of\s+india\b/,
+      /\bindian\s+currency\b/,
+      /\bwhat\s+is\s+(?:the\s+)?(?:currency|money)\s+(?:used\s+)?in\s+india\b/,
+    ],
+    handler: () => ({
+      action: "info", target: "currency",
+      label: "Indian Currency",
+      response: "The currency of India is the Indian Rupee (₹), currency code INR.",
+    }),
+  },
+  {
+    patterns: [
+      /\bdollar\s+to\s+rupees?\b/,
+      /\busd\s+to\s+inr\b/,
+      /\b1\s+dollar\b/,
+      /\bone\s+dollar\b/,
+    ],
+    handler: () => ({
+      action: "info", target: "exchange_rate",
+      label: "USD to INR",
+      response: "1 US Dollar is approximately ₹83–85 Indian Rupees. For the live rate, check Google Finance or your bank.",
+    }),
+  },
+  {
+    patterns: [
+      /\bcapital\s+of\s+india\b/,
+      /\bwhat\s+is\s+(?:the\s+)?capital\s+of\s+india\b/,
+    ],
+    handler: () => ({
+      action: "info", target: "capital",
+      label: "Capital of India",
+      response: "The capital of India is New Delhi.",
+    }),
+  },
+  {
+    patterns: [
+      /\bpopulation\s+of\s+india\b/,
+      /\bhow\s+many\s+people\s+(?:are\s+(?:there\s+)?)?in\s+india\b/,
+    ],
+    handler: () => ({
+      action: "info", target: "population",
+      label: "India Population",
+      response: "India's population is approximately 1.44 billion, making it the most populous country in the world.",
+    }),
   },
 
   // ── Dashboard-specific ────────────────────────────────────────────────────
@@ -480,7 +544,10 @@ export const COMMAND_EXAMPLES: string[] = [
   "click / select all / copy / paste",
   "zoom in / zoom out / reset zoom / fullscreen",
   "play / pause / mute / unmute / volume up / volume down",
-  "what time / what date",
+  "what time → answers in IST (Indian Standard Time)",
+  "what date → answers in India date format",
+  "Indian currency / dollar to rupees",
+  "capital of India / population of India",
   "open youtube / open github / open gmail / open chatgpt",
   "open netflix / open spotify / open wikipedia / open replit",
   "search for [anything]",

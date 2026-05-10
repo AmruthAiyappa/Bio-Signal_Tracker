@@ -13,23 +13,32 @@ const router: IRouter = Router();
 // ---------------------------------------------------------------------------
 const NOISE_WORDS = [
   "um", "uh", "er", "ah", "eh", "hmm", "hm",
-  "please", "can you", "could you", "would you",
+  "please", "can you", "could you", "would you", "will you",
   "hey", "okay", "ok", "alright", "now", "just",
   "actually", "basically", "so", "well", "like",
-  "system", "computer", "hello",
+  "system", "computer", "hello", "hi",
+  "i want to", "i need to", "i want you to",
+  "kindly", "please do",
 ];
 
 const PHONETIC_CORRECTIONS: [RegExp, string][] = [
   [/\bscrawl\b/gi, "scroll"],
   [/\bscrow\b/gi, "scroll"],
   [/\bu\s*tube\b/gi, "youtube"],
+  [/\byou\s*tube\b/gi, "youtube"],
   [/\bgit\s*hub\b/gi, "github"],
   [/\bwiki\b/gi, "wikipedia"],
   [/\bgee\s*mail\b/gi, "gmail"],
   [/\bchat\s*g\s*p\s*t\b/gi, "chatgpt"],
+  [/\bchat\s*gpt\b/gi, "chatgpt"],
+  [/\bopen\s*ai\b/gi, "chatgpt"],
   [/\bnet\s*flix\b/gi, "netflix"],
   [/\bspot\s*ify\b/gi, "spotify"],
   [/\bred\s*dit\b/gi, "reddit"],
+  [/\blinked\s*in\b/gi, "linkedin"],
+  [/\bin\s*sta\s*gram\b/gi, "instagram"],
+  [/\bin\s*sta\b/gi, "instagram"],
+  [/\bstack\s*over\s*flow\b/gi, "stackoverflow"],
   [/\bfull[-\s]?screen\b/gi, "fullscreen"],
   [/\bvol(?:ume)?\s+up\b/gi, "volume up"],
   [/\bvol(?:ume)?\s+down\b/gi, "volume down"],
@@ -37,6 +46,12 @@ const PHONETIC_CORRECTIONS: [RegExp, string][] = [
   [/\bnew\s+tab\b/gi, "new tab"],
   [/\bclose\s+tab\b/gi, "close tab"],
   [/\breload\b/gi, "refresh"],
+  [/\bwhat(?:'s| is)\s+(?:the\s+)?time\b/gi, "what time"],
+  [/\bwhat(?:'s| is)\s+(?:the\s+)?date\b/gi, "what date"],
+  [/\btell\s+me\s+(?:the\s+)?time\b/gi, "what time"],
+  [/\btell\s+me\s+(?:the\s+)?date\b/gi, "what date"],
+  [/\busd\s+to\s+inr\b/gi, "dollar to rupees"],
+  [/\bdollar\s+(?:in|to)\s+rupees?\b/gi, "dollar to rupees"],
 ];
 
 function normalize(raw: string): string {
@@ -140,15 +155,29 @@ function parseCommand(raw: string): CommandMapping {
   if (/\bpause\b/.test(t))
     return { action: "media", target: "pause", response: "Pausing media." };
 
-  // Time / date info
-  if (/\bwhat\s+time\b|\bcurrent\s+time\b/.test(t)) {
-    const time = new Date().toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit" });
-    return { action: "info", target: "time", response: `Current time: ${time}.` };
+  // Time / date info (India / IST)
+  if (/\bwhat\s+time\b|\bcurrent\s+time\b|\btime\s+now\b/.test(t)) {
+    const time = new Date().toLocaleTimeString("en-IN", {
+      hour: "2-digit", minute: "2-digit", second: "2-digit",
+      timeZone: "Asia/Kolkata", hour12: true,
+    });
+    return { action: "info", target: "time", response: `Current time in India (IST): ${time}.` };
   }
-  if (/\bwhat\s+(?:is\s+the\s+)?date\b|\btoday(?:'s)?\s+date\b/.test(t)) {
-    const date = new Date().toLocaleDateString("en-US", { weekday: "long", year: "numeric", month: "long", day: "numeric" });
-    return { action: "info", target: "date", response: `Today is ${date}.` };
+  if (/\bwhat\s+(?:is\s+the\s+)?date\b|\btoday(?:'s)?\s+date\b|\bwhat(?:'s)?\s+today\b/.test(t)) {
+    const date = new Date().toLocaleDateString("en-IN", {
+      weekday: "long", year: "numeric", month: "long", day: "numeric",
+      timeZone: "Asia/Kolkata",
+    });
+    return { action: "info", target: "date", response: `Today in India is ${date}.` };
   }
+  if (/\bindian\s+currency\b|\bcurrency\s+of\s+india\b/.test(t))
+    return { action: "info", target: "currency", response: "The currency of India is the Indian Rupee (₹), code INR." };
+  if (/\bdollar\s+to\s+rupees?\b|\b1\s+dollar\b|\bone\s+dollar\b/.test(t))
+    return { action: "info", target: "exchange_rate", response: "1 US Dollar is approximately ₹83–85 Indian Rupees. Check Google Finance for the live rate." };
+  if (/\bcapital\s+of\s+india\b/.test(t))
+    return { action: "info", target: "capital", response: "The capital of India is New Delhi." };
+  if (/\bpopulation\s+of\s+india\b/.test(t))
+    return { action: "info", target: "population", response: "India's population is approximately 1.44 billion people." };
 
   // Dashboard actions
   if (/\bclear\s+logs?\b|\breset\s+logs?\b/.test(t))
