@@ -4,6 +4,7 @@ import { logger } from "./logger.js";
 import {
   appendLog,
   getLogs,
+  getLogsSummary,
   getVoiceState,
   setVoiceState,
 } from "./store.js";
@@ -20,19 +21,25 @@ export function initSocketIO(httpServer: HttpServer): SocketIOServer {
   io = new SocketIOServer(httpServer, {
     cors: { origin: "*", methods: ["GET", "POST"] },
     path: "/api/socket.io",
+    // Tune transport for long-session reliability
+    pingInterval: 10000,
+    pingTimeout: 5000,
+    connectTimeout: 10000,
   });
 
   io.on("connection", (socket) => {
     logger.info({ socketId: socket.id }, "WebSocket client connected");
 
+    // Push current state immediately on connect
     socket.emit("voice:update", {
       status: getVoiceState(),
       description: "Voice system ready.",
       lastUpdated: new Date().toISOString(),
     });
-
     socket.emit("logs:snapshot", getLogs().slice(-50));
+    socket.emit("logs:summary", getLogsSummary());
 
+    // ── Voice state changes ──────────────────────────────────────────────
     socket.on("voice:setStatus", (status: string) => {
       const validStates = ["idle", "listening", "processing", "error"] as const;
       if (!validStates.includes(status as (typeof validStates)[number])) return;
@@ -47,16 +54,18 @@ export function initSocketIO(httpServer: HttpServer): SocketIOServer {
       };
 
       const desc = descriptions[status] ?? `Voice state: ${status}.`;
-      appendLog("info", "voice", desc);
+      const entry = appendLog("info", "voice", desc);
 
       io!.emit("voice:update", {
         status,
         description: desc,
         lastUpdated: new Date().toISOString(),
       });
-      io!.emit("logs:append", getLogs().slice(-1)[0]);
+      io!.emit("logs:append", entry);
+      io!.emit("logs:summary", getLogsSummary());
     });
 
+    // ── Command execution ────────────────────────────────────────────────
     socket.on(
       "command:execute",
       (data: { command: string; action: string; target: string }) => {
@@ -67,11 +76,12 @@ export function initSocketIO(httpServer: HttpServer): SocketIOServer {
           data.action,
         );
         io!.emit("logs:append", entry);
+        io!.emit("logs:summary", getLogsSummary());
       },
     );
 
-    socket.on("disconnect", () => {
-      logger.info({ socketId: socket.id }, "WebSocket client disconnected");
+    socket.on("disconnect", (reason) => {
+      logger.info({ socketId: socket.id, reason }, "WebSocket client disconnected");
     });
   });
 
@@ -80,6 +90,21 @@ export function initSocketIO(httpServer: HttpServer): SocketIOServer {
   return io;
 }
 
+/**
+ * Broadcast a new log entry + updated summary to all clients.
+ * Called from REST route handlers (e.g. AI endpoint).
+ */
 export function broadcastLogAppend(entry: object): void {
-  if (io) io.emit("logs:append", entry);
+  if (!io) return;
+  io.emit("logs:append", entry);
+  io.emit("logs:summary", getLogsSummary());
+}
+
+/**
+ * Broadcast a full logs snapshot (e.g. after clear).
+ */
+export function broadcastLogsSnapshot(): void {
+  if (!io) return;
+  io.emit("logs:snapshot", getLogs().slice(-50));
+  io.emit("logs:summary", getLogsSummary());
 }

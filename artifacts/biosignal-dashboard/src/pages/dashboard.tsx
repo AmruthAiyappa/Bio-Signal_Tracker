@@ -1,4 +1,4 @@
-import { useEffect, useState, useRef, useMemo } from "react";
+import { useEffect, useState, useRef } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   useHealthCheck,
@@ -21,15 +21,18 @@ import {
   AlertTriangle,
   Info,
   CheckCircle,
-  Wifi,
-  WifiOff,
   Clock,
   Settings,
-  Trash2
+  Trash2,
+  Download,
+  Maximize2,
+  Minimize2,
+  HelpCircle
 } from "lucide-react";
+import { LineChart, Line, ResponsiveContainer } from "recharts";
 import { startListening, stopListening, isSupported } from "../utils/voice";
-import { processCommand, executeCommand } from "../utils/commandProcessor";
-import { useSocket, BiosignalFrame, VoiceUpdate } from "../hooks/useSocket";
+import { processCommand, executeCommand, COMMAND_EXAMPLES } from "../utils/commandProcessor";
+import { useSocket, BiosignalFrame, VoiceUpdate, LogsSummaryUpdate } from "../hooks/useSocket";
 
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -41,12 +44,12 @@ import { AnimatePresence, motion } from "framer-motion";
 
 export default function Dashboard() {
   const queryClient = useQueryClient();
-  const { socket, isConnected } = useSocket();
+  const { socket, isConnected, reconnectAttempts } = useSocket();
 
   // Queries
   const { data: health } = useHealthCheck();
   const { data: initialLogs, isLoading: logsLoading } = useGetLogs({ query: { queryKey: getGetLogsQueryKey(), refetchInterval: false, staleTime: Infinity } });
-  const { data: logsSummary } = useGetLogsSummary({ query: { queryKey: getGetLogsSummaryQueryKey(), refetchInterval: 5000 } });
+  const { data: logsSummary } = useGetLogsSummary({ query: { queryKey: getGetLogsSummaryQueryKey(), staleTime: Infinity, refetchInterval: false } });
   const { data: settings } = useGetSettings();
 
   // Mutations
@@ -63,6 +66,30 @@ export default function Dashboard() {
   // Local voice transcripts
   const [transcript, setTranscript] = useState("");
   const [aiResponse, setAiResponse] = useState("");
+  const [aiConfidence, setAiConfidence] = useState<number | null>(null);
+  
+  // Biosignal history for sparkline
+  const bpmHistoryRef = useRef<number[]>([]);
+  
+  // Latency display
+  const [latency, setLatency] = useState<number | null>(null);
+
+  // Fullscreen state
+  const [isFullscreen, setIsFullscreen] = useState(false);
+
+  useEffect(() => {
+    const handleFullscreenChange = () => setIsFullscreen(!!document.fullscreenElement);
+    document.addEventListener("fullscreenchange", handleFullscreenChange);
+    return () => document.removeEventListener("fullscreenchange", handleFullscreenChange);
+  }, []);
+
+  const toggleFullscreen = () => {
+    if (!document.fullscreenElement) {
+      document.documentElement.requestFullscreen().catch(() => null);
+    } else {
+      document.exitFullscreen().catch(() => null);
+    }
+  };
 
   // Initialize logs
   useEffect(() => {
@@ -75,6 +102,15 @@ export default function Dashboard() {
   useEffect(() => {
     socket.on("biosignal:update", (data: BiosignalFrame) => {
       setBiosignal(data);
+      if (data.heartRate) {
+        bpmHistoryRef.current.push(data.heartRate);
+        if (bpmHistoryRef.current.length > 30) {
+          bpmHistoryRef.current.shift();
+        }
+      }
+      if (data.lastUpdated) {
+        setLatency(Date.now() - new Date(data.lastUpdated).getTime());
+      }
     });
 
     socket.on("voice:update", (data: VoiceUpdate) => {
@@ -89,13 +125,18 @@ export default function Dashboard() {
       setLogs(snapshot);
     });
 
+    socket.on("logs:summary", (data: LogsSummaryUpdate) => {
+      queryClient.setQueryData(getGetLogsSummaryQueryKey(), data);
+    });
+
     return () => {
       socket.off("biosignal:update");
       socket.off("voice:update");
       socket.off("logs:append");
       socket.off("logs:snapshot");
+      socket.off("logs:summary");
     };
-  }, [socket]);
+  }, [socket, queryClient]);
 
   // Auto-scroll logs
   useEffect(() => {
@@ -108,6 +149,7 @@ export default function Dashboard() {
   const handleStartListening = () => {
     setTranscript("");
     setAiResponse("");
+    setAiConfidence(null);
     socket.emit("voice:setStatus", "listening");
     startListening(
       (text) => {
@@ -120,6 +162,7 @@ export default function Dashboard() {
         processAi.mutate({ data: { command: text, context: "dashboard" } }, {
           onSuccess: (res) => {
             setAiResponse(res.response);
+            setAiConfidence(res.confidence ?? null);
             socket.emit("voice:setStatus", "idle");
           },
           onError: () => {
@@ -151,9 +194,22 @@ export default function Dashboard() {
     });
   };
 
+  const handleExportLogs = () => {
+    const csv = [
+      ["id", "timestamp", "level", "source", "message"].join(","),
+      ...logs.map(l => [l.id, l.timestamp, l.level, l.source, `"${l.message.replace(/"/g, '""')}"`].join(","))
+    ].join("\n");
+    const blob = new Blob([csv], { type: "text/csv" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `logs-${new Date().toISOString()}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
   const handleToggleVoice = (checked: boolean) => {
     if (settings) {
-      // Optimistic update would go here if we were caching manually, but React Query refetches
       updateSettings.mutate({ data: { voiceEnabled: checked } }, {
         onSuccess: () => {
           queryClient.invalidateQueries({ queryKey: ["/api/settings"] });
@@ -219,10 +275,14 @@ export default function Dashboard() {
                 <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-secondary opacity-75"></span>
                 <span className="relative inline-flex rounded-full h-3 w-3 bg-secondary"></span>
               </span>
+            ) : reconnectAttempts > 0 ? (
+              <span className="relative inline-flex rounded-full h-3 w-3 bg-yellow-500 animate-pulse"></span>
             ) : (
               <span className="relative inline-flex rounded-full h-3 w-3 bg-muted-foreground"></span>
             )}
-            <span className="text-muted-foreground uppercase text-xs font-semibold">WS</span>
+            <span className="text-muted-foreground uppercase text-xs font-semibold">
+              {isConnected ? "WS" : reconnectAttempts > 0 ? `WS (retrying ${reconnectAttempts})` : "WS"}
+            </span>
           </div>
 
           <div className="flex items-center gap-2 px-3 py-1 bg-muted rounded-md border border-border" data-testid="status-system">
@@ -243,6 +303,15 @@ export default function Dashboard() {
               <span className="text-destructive">{logsSummary?.byLevel.error ?? 0} E</span>
             </div>
           </div>
+
+          <Button 
+            variant="ghost" 
+            size="icon" 
+            className="h-8 w-8 ml-2 text-muted-foreground hover:text-foreground"
+            onClick={toggleFullscreen}
+          >
+            {isFullscreen ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
+          </Button>
         </div>
       </header>
 
@@ -282,11 +351,20 @@ export default function Dashboard() {
                   </div>
 
                   <div className="grid grid-cols-2 gap-4">
-                    <div className="bg-background rounded-lg border border-border p-4 flex flex-col items-center justify-center gap-1" data-testid="metric-heart-rate">
-                      <span className="text-[10px] text-muted-foreground uppercase font-bold tracking-widest">BPM</span>
-                      <span className="text-3xl font-bold text-primary">
+                    <div className="bg-background rounded-lg border border-border p-4 flex flex-col items-center justify-center gap-1 overflow-hidden relative" data-testid="metric-heart-rate">
+                      <span className="text-[10px] text-muted-foreground uppercase font-bold tracking-widest z-10 relative">BPM</span>
+                      <span className="text-3xl font-bold text-primary z-10 relative">
                         {biosignal.heartRate ?? "--"}
                       </span>
+                      {bpmHistoryRef.current.length > 0 && (
+                        <div className="absolute bottom-0 left-0 right-0 h-10 opacity-30 pointer-events-none">
+                          <ResponsiveContainer width="100%" height="100%">
+                            <LineChart data={bpmHistoryRef.current.map((bpm, i) => ({ index: i, bpm }))}>
+                              <Line type="monotone" dataKey="bpm" stroke="hsl(var(--primary))" strokeWidth={2} dot={false} isAnimationActive={false} />
+                            </LineChart>
+                          </ResponsiveContainer>
+                        </div>
+                      )}
                     </div>
                     <div className="bg-background rounded-lg border border-border p-4 flex flex-col items-center justify-center gap-1" data-testid="metric-signal">
                       <span className="text-[10px] text-muted-foreground uppercase font-bold tracking-widest">Signal</span>
@@ -332,9 +410,14 @@ export default function Dashboard() {
                   )}
                   
                   {biosignal.lastUpdated && (
-                    <div className="flex items-center gap-2 text-[10px] text-muted-foreground justify-end">
-                      <Clock className="h-3 w-3" />
-                      <span>Updated: {formatTime(biosignal.lastUpdated)}</span>
+                    <div className="flex items-center gap-4 text-[10px] text-muted-foreground justify-end">
+                      {latency !== null && (
+                        <span className="text-muted-foreground/70">Latency: {latency}ms</span>
+                      )}
+                      <div className="flex items-center gap-1">
+                        <Clock className="h-3 w-3" />
+                        <span>Updated: {formatTime(biosignal.lastUpdated)}</span>
+                      </div>
                     </div>
                   )}
                 </div>
@@ -389,6 +472,23 @@ export default function Dashboard() {
                         <div className="bg-background border border-border p-3 rounded-md">
                           <span className="text-[10px] text-muted-foreground uppercase font-bold tracking-widest block mb-1">AI Response</span>
                           <p className="text-sm text-secondary">{aiResponse}</p>
+                          
+                          {aiConfidence !== null && (
+                            <div className="mt-3">
+                              <div className="flex justify-between items-center mb-1">
+                                <span className="text-[10px] text-muted-foreground uppercase font-bold tracking-widest block">Confidence</span>
+                                <span className="text-[10px] text-muted-foreground">{Math.round(aiConfidence * 100)}%</span>
+                              </div>
+                              <div className="h-1 w-full bg-muted rounded-full overflow-hidden">
+                                <div 
+                                  className={`h-full transition-all duration-500 ease-out ${
+                                    aiConfidence > 0.8 ? "bg-green-500" : aiConfidence > 0.5 ? "bg-yellow-500" : "bg-red-500"
+                                  }`} 
+                                  style={{ width: `${aiConfidence * 100}%` }}
+                                />
+                              </div>
+                            </div>
+                          )}
                         </div>
                       )}
                     </div>
@@ -478,6 +578,28 @@ export default function Dashboard() {
 
       </main>
 
+      {/* Voice Command Reference */}
+      <details className="group border border-border bg-card shadow-lg rounded-xl overflow-hidden [&_summary::-webkit-details-marker]:hidden">
+        <summary className="flex items-center justify-between p-4 cursor-pointer select-none">
+          <div className="flex items-center gap-2 text-sm font-semibold uppercase text-muted-foreground tracking-wider">
+            <HelpCircle className="h-4 w-4" />
+            Voice Command Reference
+          </div>
+          <span className="transition group-open:rotate-180">
+            <svg fill="none" height="24" shapeRendering="geometricPrecision" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.5" viewBox="0 0 24 24" width="24"><path d="M6 9l6 6 6-6"></path></svg>
+          </span>
+        </summary>
+        <div className="p-4 pt-0 border-t border-border/50">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-2 mt-4">
+            {COMMAND_EXAMPLES.map((cmd, i) => (
+              <div key={i} className="px-3 py-2 bg-muted/50 rounded-md border border-border text-xs text-foreground">
+                {cmd}
+              </div>
+            ))}
+          </div>
+        </div>
+      </details>
+
       {/* Settings Panel */}
       <Card className="border-border bg-card shadow-lg" data-testid="panel-settings">
         <CardHeader className="pb-3 border-b border-border/50">
@@ -511,17 +633,30 @@ export default function Dashboard() {
               </div>
             </div>
             
-            <Button 
-              variant="destructive" 
-              size="sm" 
-              onClick={handleClearLogs}
-              disabled={clearLogs.isPending || logs.length === 0}
-              className="flex items-center gap-2"
-              data-testid="button-clear-logs"
-            >
-              <Trash2 className="h-4 w-4" />
-              Clear Logs
-            </Button>
+            <div className="flex gap-3">
+              {logs.length > 0 && (
+                <Button 
+                  variant="outline" 
+                  size="sm" 
+                  onClick={handleExportLogs}
+                  className="flex items-center gap-2"
+                >
+                  <Download className="h-4 w-4" />
+                  Export Logs (CSV)
+                </Button>
+              )}
+              <Button 
+                variant="destructive" 
+                size="sm" 
+                onClick={handleClearLogs}
+                disabled={clearLogs.isPending || logs.length === 0}
+                className="flex items-center gap-2"
+                data-testid="button-clear-logs"
+              >
+                <Trash2 className="h-4 w-4" />
+                Clear Logs
+              </Button>
+            </div>
           </div>
         </CardContent>
       </Card>
