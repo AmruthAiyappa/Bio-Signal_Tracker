@@ -80,6 +80,13 @@ export default function Dashboard() {
   // Voice context — tracks last opened site for context-aware search (e.g. YouTube, Amazon)
   const [lastOpenedSite, setLastOpenedSite] = useState<string | null>(null);
 
+  // Last URL the voice tried to open — shown as a manual fallback link if popup was blocked
+  const [lastOpenUrl, setLastOpenUrl] = useState<{ url: string; label: string } | null>(null);
+
+  // Always-fresh settings ref so voice callbacks never read stale state
+  const settingsRef = useRef(settings);
+  useEffect(() => { settingsRef.current = settings; });
+
   useEffect(() => {
     const handleFullscreenChange = () => setIsFullscreen(!!document.fullscreenElement);
     document.addEventListener("fullscreenchange", handleFullscreenChange);
@@ -169,12 +176,26 @@ export default function Dashboard() {
           return;
         }
 
-        // Execute the command (opens URLs, scrolls, etc.)
+        // Execute the command (scrolls, zooms, media, etc.)
         executeCommand(cmd);
 
-        // Track which site was opened for context-aware follow-up commands
-        if (cmd.action === "open" && cmd.siteName) {
-          setLastOpenedSite(cmd.siteName);
+        // ── "open" commands ────────────────────────────────────────────────
+        // executeCommand already fires the anchor click; also keep a fallback
+        // link visible so the user can manually open it if the popup was blocked.
+        if (cmd.action === "open") {
+          if (cmd.siteName) setLastOpenedSite(cmd.siteName);
+          setLastOpenUrl({ url: cmd.target, label: cmd.label });
+        }
+
+        // ── Dashboard commands ─────────────────────────────────────────────
+        // These are pure UI actions — execute them directly here; executeCommand
+        // leaves them as no-ops so the component can decide what to do.
+        if (cmd.action === "dashboard") {
+          if (cmd.target === "clear_logs") handleClearLogs();
+          else if (cmd.target === "toggle_sim")
+            handleToggleSim(!(settingsRef.current?.biosignalSimEnabled ?? true));
+          else if (cmd.target === "toggle_voice")
+            handleToggleVoice(!(settingsRef.current?.voiceEnabled ?? true));
         }
 
         socket.emit("voice:setStatus", "processing");
@@ -538,6 +559,26 @@ export default function Dashboard() {
                     </div>
                   )}
                   
+                  {/* Fallback link — shown when popup may have been blocked */}
+                  {lastOpenUrl && (
+                    <div className="bg-background border border-primary/30 p-3 rounded-md flex items-center justify-between gap-2">
+                      <span className="text-[10px] text-muted-foreground uppercase font-bold tracking-widest shrink-0">Open</span>
+                      <a
+                        href={lastOpenUrl.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-xs text-primary hover:underline truncate flex-1"
+                        onClick={() => setLastOpenUrl(null)}
+                      >
+                        {lastOpenUrl.label} ↗
+                      </a>
+                      <button
+                        className="text-muted-foreground hover:text-foreground text-xs shrink-0"
+                        onClick={() => setLastOpenUrl(null)}
+                      >✕</button>
+                    </div>
+                  )}
+
                   <div className="flex gap-3">
                     <Button 
                       className="flex-1 bg-primary text-primary-foreground hover:bg-primary/90" 

@@ -631,7 +631,17 @@ export function executeCommand(result: CommandResult): void {
       else if (result.target === "refresh") location.reload();
       break;
     case "tab":
-      if (result.target === "new") window.open("about:blank", "_blank");
+      if (result.target === "new") {
+        const nt = document.createElement("a");
+        nt.href = "about:blank";
+        nt.target = "_blank";
+        nt.rel = "noopener noreferrer";
+        document.body.appendChild(nt);
+        nt.click();
+        document.body.removeChild(nt);
+      } else if (result.target === "close") {
+        window.close();
+      }
       break;
     case "scroll":
       if (result.target === "top") window.scrollTo({ top: 0, behavior: "smooth" });
@@ -650,11 +660,17 @@ export function executeCommand(result: CommandResult): void {
     case "paste":
       document.execCommand("paste");
       break;
-    case "zoom":
-      if (result.target === "in") document.body.style.zoom = String(Math.min(2, (parseFloat(document.body.style.zoom || "1")) + 0.1));
-      else if (result.target === "out") document.body.style.zoom = String(Math.max(0.5, (parseFloat(document.body.style.zoom || "1")) - 0.1));
-      else document.body.style.zoom = "1";
+    case "zoom": {
+      const el = document.documentElement;
+      const cur = parseFloat((el as HTMLElement & { style: CSSStyleDeclaration & { zoom?: string } }).style.zoom || "1");
+      const snap = [0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2];
+      const idx = snap.findIndex((v) => v >= cur - 0.01);
+      let nxt = 1;
+      if (result.target === "in") nxt = snap[Math.min((idx < 0 ? snap.length - 1 : idx) + 1, snap.length - 1)] ?? 1.1;
+      else if (result.target === "out") nxt = snap[Math.max((idx < 0 ? 0 : idx) - 1, 0)] ?? 0.9;
+      (el as HTMLElement & { style: CSSStyleDeclaration & { zoom?: string } }).style.zoom = String(nxt);
       break;
+    }
     case "fullscreen":
       if (!document.fullscreenElement) document.documentElement.requestFullscreen().catch(() => null);
       else document.exitFullscreen().catch(() => null);
@@ -671,9 +687,17 @@ export function executeCommand(result: CommandResult): void {
       else if (result.target === "volume_down" && media) media.volume = Math.max(0, media.volume - 0.1);
       break;
     }
-    case "open":
-      window.open(result.target, "_blank", "noopener,noreferrer");
+    case "open": {
+      // Programmatic anchor click works better than window.open in iframe contexts
+      const a = document.createElement("a");
+      a.href = result.target;
+      a.target = "_blank";
+      a.rel = "noopener noreferrer";
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
       break;
+    }
     case "info":
       // Response text is shown in the UI — no DOM action needed
       break;
