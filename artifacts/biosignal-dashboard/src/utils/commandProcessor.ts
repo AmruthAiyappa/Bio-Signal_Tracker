@@ -4,6 +4,13 @@ export interface CommandResult {
   response: string;
   /** Human-readable label shown in the UI */
   label: string;
+  /** Site key (e.g. "youtube") when the command opened a known site */
+  siteName?: string;
+}
+
+export interface CommandContext {
+  /** Last known site opened, e.g. "youtube" — used for context-aware search */
+  lastSite?: string | null;
 }
 
 // ---------------------------------------------------------------------------
@@ -11,9 +18,10 @@ export interface CommandResult {
 // ---------------------------------------------------------------------------
 type CommandRule = {
   patterns: RegExp[];
-  handler: (lower: string) => CommandResult;
+  handler: (lower: string, ctx: CommandContext) => CommandResult;
 };
 
+// Sites we know how to open
 const SITE_MAP: Record<string, string> = {
   youtube: "https://youtube.com",
   google: "https://google.com",
@@ -36,7 +44,52 @@ const SITE_MAP: Record<string, string> = {
   amazon: "https://amazon.com",
   stackoverflow: "https://stackoverflow.com",
   replit: "https://replit.com",
+  flipkart: "https://flipkart.com",
+  swiggy: "https://swiggy.com",
+  zomato: "https://zomato.com",
+  paytm: "https://paytm.com",
+  phonepe: "https://phonepe.com",
+  notion: "https://notion.so",
+  figma: "https://figma.com",
+  canva: "https://canva.com",
+  whatsapp: "https://web.whatsapp.com",
+  telegram: "https://web.telegram.org",
+  zoom: "https://zoom.us",
+  meet: "https://meet.google.com",
+  calendar: "https://calendar.google.com",
+  photos: "https://photos.google.com",
 };
+
+// Site-specific search URL templates ({q} replaced by encoded query)
+const SITE_SEARCH_MAP: Record<string, string> = {
+  youtube: "https://youtube.com/search?q={q}",
+  amazon: "https://amazon.com/s?k={q}",
+  flipkart: "https://flipkart.com/search?q={q}",
+  reddit: "https://reddit.com/search/?q={q}",
+  github: "https://github.com/search?q={q}",
+  twitter: "https://twitter.com/search?q={q}",
+  netflix: "https://netflix.com/search?q={q}",
+  spotify: "https://open.spotify.com/search/{q}",
+  linkedin: "https://linkedin.com/search/results/all/?keywords={q}",
+  stackoverflow: "https://stackoverflow.com/search?q={q}",
+  wikipedia: "https://en.wikipedia.org/wiki/Special:Search?search={q}",
+  google: "https://google.com/search?q={q}",
+  maps: "https://maps.google.com/maps?q={q}",
+  news: "https://news.google.com/search?q={q}",
+};
+
+function buildSearchUrl(query: string, site: string | null | undefined): { url: string; siteName: string } {
+  if (site && SITE_SEARCH_MAP[site]) {
+    return {
+      url: SITE_SEARCH_MAP[site].replace("{q}", encodeURIComponent(query)),
+      siteName: site.charAt(0).toUpperCase() + site.slice(1),
+    };
+  }
+  return {
+    url: `https://google.com/search?q=${encodeURIComponent(query)}`,
+    siteName: "Google",
+  };
+}
 
 const RULES: CommandRule[] = [
   // ── Navigation ──────────────────────────────────────────────────────────
@@ -86,14 +139,27 @@ const RULES: CommandRule[] = [
     }),
   },
 
-  // ── Scrolling ────────────────────────────────────────────────────────────
+  // ── Scroll ───────────────────────────────────────────────────────────────
   {
-    patterns: [
-      /\bscroll\s+down\b/,
-      /\bpage\s+down\b/,
-      /\bmove\s+down\b/,
-      /\bgo\s+down\b/,
-    ],
+    patterns: [/\bscroll\s+to\s+top\b/, /\bjump\s+to\s+top\b/, /\btop\s+of\s+(?:the\s+)?page\b/],
+    handler: () => ({
+      action: "scroll",
+      target: "top",
+      label: "Scroll to Top",
+      response: "Scrolling to top.",
+    }),
+  },
+  {
+    patterns: [/\bscroll\s+to\s+bottom\b/, /\bjump\s+to\s+bottom\b/, /\bbottom\s+of\s+(?:the\s+)?page\b/],
+    handler: () => ({
+      action: "scroll",
+      target: "bottom",
+      label: "Scroll to Bottom",
+      response: "Scrolling to bottom.",
+    }),
+  },
+  {
+    patterns: [/\bscroll\s+down\b/, /\bpage\s+down\b/, /\bmove\s+down\b/, /\bgo\s+down\b/],
     handler: () => ({
       action: "scroll",
       target: "down",
@@ -102,12 +168,7 @@ const RULES: CommandRule[] = [
     }),
   },
   {
-    patterns: [
-      /\bscroll\s+up\b/,
-      /\bpage\s+up\b/,
-      /\bmove\s+up\b/,
-      /\bgo\s+up\b/,
-    ],
+    patterns: [/\bscroll\s+up\b/, /\bpage\s+up\b/, /\bmove\s+up\b/, /\bgo\s+up\b/],
     handler: () => ({
       action: "scroll",
       target: "up",
@@ -115,42 +176,15 @@ const RULES: CommandRule[] = [
       response: "Scrolling up.",
     }),
   },
-  {
-    patterns: [/\bscroll\s+to\s+top\b/, /\bgo\s+to\s+top\b/, /\bjump\s+to\s+top\b/, /\btop\s+of\s+page\b/],
-    handler: () => ({
-      action: "scroll",
-      target: "top",
-      label: "Scroll to Top",
-      response: "Jumping to the top.",
-    }),
-  },
-  {
-    patterns: [/\bscroll\s+to\s+bottom\b/, /\bgo\s+to\s+bottom\b/, /\bjump\s+to\s+bottom\b/, /\bbottom\s+of\s+page\b/],
-    handler: () => ({
-      action: "scroll",
-      target: "bottom",
-      label: "Scroll to Bottom",
-      response: "Jumping to the bottom.",
-    }),
-  },
 
-  // ── Click & select ────────────────────────────────────────────────────────
-  {
-    patterns: [/\bclick\b/, /\bpress\b/, /\bselect\b/, /\btap\b/],
-    handler: () => ({
-      action: "click",
-      target: "focused",
-      label: "Click",
-      response: "Click dispatched on focused element.",
-    }),
-  },
+  // ── Text / clipboard ──────────────────────────────────────────────────────
   {
     patterns: [/\bselect\s+all\b/, /\bhighlight\s+all\b/],
     handler: () => ({
       action: "selectAll",
       target: "document",
       label: "Select All",
-      response: "Selecting all content.",
+      response: "Selecting all.",
     }),
   },
   {
@@ -171,8 +205,17 @@ const RULES: CommandRule[] = [
       response: "Paste dispatched.",
     }),
   },
+  {
+    patterns: [/\bclick\b/, /\bpress\b/, /\btap\b/],
+    handler: () => ({
+      action: "click",
+      target: "focused",
+      label: "Click",
+      response: "Click dispatched.",
+    }),
+  },
 
-  // ── Zoom & display ────────────────────────────────────────────────────────
+  // ── Zoom ─────────────────────────────────────────────────────────────────
   {
     patterns: [/\bzoom\s+in\b/, /\bmake\s+(?:it\s+)?bigger\b/, /\bincrease\s+zoom\b/],
     handler: () => ({
@@ -192,12 +235,12 @@ const RULES: CommandRule[] = [
     }),
   },
   {
-    patterns: [/\breset\s+zoom\b/, /\bdefault\s+zoom\b/, /\bzoom\s+reset\b/],
+    patterns: [/\breset\s+zoom\b/, /\bdefault\s+zoom\b/],
     handler: () => ({
       action: "zoom",
       target: "reset",
       label: "Reset Zoom",
-      response: "Resetting zoom to 100%.",
+      response: "Resetting zoom.",
     }),
   },
   {
@@ -210,43 +253,7 @@ const RULES: CommandRule[] = [
     }),
   },
 
-  // ── Media ─────────────────────────────────────────────────────────────────
-  {
-    patterns: [/\bplay\b/, /\bresume\b/],
-    handler: () => ({
-      action: "media",
-      target: "play",
-      label: "Play",
-      response: "Resuming media.",
-    }),
-  },
-  {
-    patterns: [/\bpause\b/, /\bstop\s+(?:playing|music|video)\b/],
-    handler: () => ({
-      action: "media",
-      target: "pause",
-      label: "Pause",
-      response: "Pausing media.",
-    }),
-  },
-  {
-    patterns: [/\bmute\b/, /\bsilence\b/, /\bturn\s+off\s+sound\b/],
-    handler: () => ({
-      action: "media",
-      target: "mute",
-      label: "Mute",
-      response: "Muting audio.",
-    }),
-  },
-  {
-    patterns: [/\bunmute\b/, /\bturn\s+(?:on|up)\s+sound\b/],
-    handler: () => ({
-      action: "media",
-      target: "unmute",
-      label: "Unmute",
-      response: "Unmuting audio.",
-    }),
-  },
+  // ── Media ────────────────────────────────────────────────────────────────
   {
     patterns: [/\bvolume\s+up\b/, /\blouder\b/, /\bincrease\s+volume\b/, /\bturn\s+(?:it\s+)?up\b/],
     handler: () => ({
@@ -263,6 +270,42 @@ const RULES: CommandRule[] = [
       target: "volume_down",
       label: "Volume Down",
       response: "Decreasing volume.",
+    }),
+  },
+  {
+    patterns: [/\bunmute\b/],
+    handler: () => ({
+      action: "media",
+      target: "unmute",
+      label: "Unmute",
+      response: "Unmuting audio.",
+    }),
+  },
+  {
+    patterns: [/\bmute\b/, /\bsilence\b/],
+    handler: () => ({
+      action: "media",
+      target: "mute",
+      label: "Mute",
+      response: "Muting audio.",
+    }),
+  },
+  {
+    patterns: [/\bplay\b/, /\bresume\b/],
+    handler: () => ({
+      action: "media",
+      target: "play",
+      label: "Play",
+      response: "Playing media.",
+    }),
+  },
+  {
+    patterns: [/\bpause\b/, /\bfreeze\b/],
+    handler: () => ({
+      action: "media",
+      target: "pause",
+      label: "Pause",
+      response: "Pausing media.",
     }),
   },
 
@@ -362,11 +405,11 @@ const RULES: CommandRule[] = [
       action: "dashboard",
       target: "show_settings",
       label: "Show Settings",
-      response: "Scrolling to settings panel.",
+      response: "Showing settings panel.",
     }),
   },
   {
-    patterns: [/\btoggle\s+(?:biosignal\s+)?sim(?:ulation)?\b/, /\btoggle\s+simulation\b/],
+    patterns: [/\btoggle\s+sim(?:ulation)?\b/, /\bstart\s+sim(?:ulation)?\b/, /\bstop\s+sim(?:ulation)?\b/],
     handler: () => ({
       action: "dashboard",
       target: "toggle_sim",
@@ -400,29 +443,123 @@ const RULES: CommandRule[] = [
     }),
   },
 
-  // ── Search ─────────────────────────────────────────────────────────────
+  // ── Context-aware search: "search in <site>" ─────────────────────────────
+  // Must come BEFORE generic search and BEFORE generic site opens
   {
-    // Matches "search for X", "search X", "look up X", "look for X", "find X",
-    // "google X", "google for X" — handles cases where "search for" prefix
-    // is dropped by the recognition engine mid-utterance
+    patterns: [
+      /\bsearch\s+(?:for\s+)?(.+?)\s+(?:in|on)\s+(youtube|amazon|flipkart|reddit|github|twitter|netflix|spotify|linkedin|stackoverflow|wikipedia|google|maps|news)\b/,
+      /\blook\s+(?:up|for)\s+(.+?)\s+(?:in|on)\s+(youtube|amazon|flipkart|reddit|github|twitter)\b/,
+    ],
+    handler: (lower) => {
+      const m =
+        lower.match(/\bsearch\s+(?:for\s+)?(.+?)\s+(?:in|on)\s+(\w+)\b/) ??
+        lower.match(/\blook\s+(?:up|for)\s+(.+?)\s+(?:in|on)\s+(\w+)\b/);
+      const query = m?.[1]?.trim() ?? lower;
+      const site = m?.[2]?.trim() ?? null;
+      const { url, siteName } = buildSearchUrl(query, site);
+      return {
+        action: "open",
+        target: url,
+        label: `Search ${siteName}: ${query}`,
+        response: `Searching ${siteName} for "${query}".`,
+      };
+    },
+  },
+
+  // ── Generic search (uses lastSite context if available) ──────────────────
+  {
     patterns: [
       /\bsearch\s+(?:for\s+)?(.+)/,
       /\blook\s+(?:up|for)\s+(.+)/,
       /\bfind\s+(?:me\s+)?(.+)/,
       /\bgoogle\s+(?:for\s+)?(.+)/,
     ],
-    handler: (lower) => {
+    handler: (lower, ctx) => {
       const m =
         lower.match(/\bsearch\s+(?:for\s+)?(.+)/) ??
         lower.match(/\blook\s+(?:up|for)\s+(.+)/) ??
         lower.match(/\bfind\s+(?:me\s+)?(.+)/) ??
         lower.match(/\bgoogle\s+(?:for\s+)?(.+)/);
       const query = m?.[1]?.trim() ?? lower;
+      const { url, siteName } = buildSearchUrl(query, ctx.lastSite);
+      const contextNote = ctx.lastSite && ctx.lastSite !== "google"
+        ? ` (in ${siteName} — your current context)`
+        : "";
       return {
         action: "open",
-        target: `https://google.com/search?q=${encodeURIComponent(query)}`,
-        label: `Search: ${query}`,
-        response: `Searching Google for "${query}".`,
+        target: url,
+        label: `Search${contextNote}: ${query}`,
+        response: `Searching ${siteName} for "${query}".`,
+      };
+    },
+  },
+
+  // ── Navigate to a place / directions ────────────────────────────────────
+  {
+    patterns: [
+      /\bnavigate\s+to\s+(.+)/,
+      /\bdirections?\s+to\s+(.+)/,
+      /\bhow\s+to\s+get\s+to\s+(.+)/,
+      /\bshow\s+me\s+(.+)\s+on\s+(?:the\s+)?map\b/,
+    ],
+    handler: (lower) => {
+      const m =
+        lower.match(/\bnavigate\s+to\s+(.+)/) ??
+        lower.match(/\bdirections?\s+to\s+(.+)/) ??
+        lower.match(/\bhow\s+to\s+get\s+to\s+(.+)/) ??
+        lower.match(/\bshow\s+me\s+(.+)\s+on\s+(?:the\s+)?map\b/);
+      const place = m?.[1]?.trim() ?? lower;
+      return {
+        action: "open",
+        target: `https://maps.google.com/maps?q=${encodeURIComponent(place)}`,
+        label: `Navigate to ${place}`,
+        response: `Opening directions to "${place}".`,
+      };
+    },
+  },
+
+  // ── Weather ──────────────────────────────────────────────────────────────
+  {
+    patterns: [
+      /\bweather\s+in\s+(.+)/,
+      /\bweather\s+(?:for|at)\s+(.+)/,
+      /\bwhat(?:'s| is)\s+the\s+weather\s+(?:in|at)\s+(.+)/,
+    ],
+    handler: (lower) => {
+      const m =
+        lower.match(/\bweather\s+in\s+(.+)/) ??
+        lower.match(/\bweather\s+(?:for|at)\s+(.+)/) ??
+        lower.match(/\bwhat(?:'s| is)\s+the\s+weather\s+(?:in|at)\s+(.+)/);
+      const place = m?.[1]?.trim() ?? "india";
+      return {
+        action: "open",
+        target: `https://google.com/search?q=weather+${encodeURIComponent(place)}`,
+        label: `Weather in ${place}`,
+        response: `Checking weather in "${place}".`,
+      };
+    },
+  },
+
+  // ── Play on Spotify / YouTube ────────────────────────────────────────────
+  {
+    patterns: [
+      /\bplay\s+(.+?)\s+on\s+spotify\b/,
+      /\bplay\s+(.+?)\s+on\s+youtube\b/,
+      /\bplay\s+(.+?)\s+(?:song|music|video)\b/,
+    ],
+    handler: (lower) => {
+      const m =
+        lower.match(/\bplay\s+(.+?)\s+on\s+(spotify|youtube)\b/) ??
+        lower.match(/\bplay\s+(.+?)\s+(?:song|music|video)\b/);
+      const query = m?.[1]?.trim() ?? lower;
+      const platform = m?.[2] ?? "youtube";
+      const { url } = buildSearchUrl(query, platform);
+      const platformName = platform.charAt(0).toUpperCase() + platform.slice(1);
+      return {
+        action: "open",
+        target: url,
+        label: `Play on ${platformName}`,
+        response: `Playing "${query}" on ${platformName}.`,
       };
     },
   },
@@ -440,6 +577,7 @@ const RULES: CommandRule[] = [
         target: SITE_MAP[site],
         label: `Open ${site.charAt(0).toUpperCase() + site.slice(1)}`,
         response: `Opening ${site}.`,
+        siteName: site,
       };
     },
   },
@@ -466,13 +604,13 @@ const RULES: CommandRule[] = [
 // ---------------------------------------------------------------------------
 // Public API
 // ---------------------------------------------------------------------------
-export function processCommand(transcript: string): CommandResult {
+export function processCommand(transcript: string, context: CommandContext = {}): CommandResult {
   const lower = transcript.toLowerCase().trim();
 
   for (const rule of RULES) {
     for (const pattern of rule.patterns) {
       if (pattern.test(lower)) {
-        return rule.handler(lower);
+        return rule.handler(lower, context);
       }
     }
   }
@@ -563,9 +701,17 @@ export const COMMAND_EXAMPLES: string[] = [
   "Indian currency / dollar to rupees",
   "capital of India / population of India",
   "open youtube / open github / open gmail / open chatgpt",
-  "open netflix / open spotify / open wikipedia / open replit",
+  "open netflix / open spotify / open whatsapp / open telegram",
+  "open zomato / open swiggy / open flipkart / open paytm",
+  "open notion / open figma / open canva / open zoom / open meet",
+  "search for [anything] → uses current site context (e.g. YouTube, Amazon)",
+  "search for [X] in youtube / search for [X] on amazon",
+  "look up [X] / find me [X] / google for [X]",
+  "navigate to [place] / directions to [place]",
+  "weather in [city]",
+  "play [song] on spotify / play [video] on youtube",
   "search for [anything]",
   "open [any website]",
   "clear logs / show settings / toggle simulation / toggle voice",
-  "stop listening",
+  "stop listening / stop / stop mic",
 ];

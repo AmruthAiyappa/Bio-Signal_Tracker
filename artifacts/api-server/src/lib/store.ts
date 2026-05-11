@@ -1,4 +1,6 @@
 import { randomUUID } from "crypto";
+import { db, activityLogsTable } from "@workspace/db";
+import { desc } from "drizzle-orm";
 
 export type LogLevel = "info" | "warning" | "error" | "success";
 export type LogSource = "voice" | "biosignal" | "system" | "command";
@@ -61,6 +63,7 @@ const seedLogs: LogEntry[] = [
 ];
 
 let logs: LogEntry[] = [...seedLogs];
+let logsSeeded = false;
 let voiceState: VoiceState = "idle";
 
 export const settings: Settings = {
@@ -68,6 +71,45 @@ export const settings: Settings = {
   biosignalSimEnabled: true,
   logRetentionCount: 100,
 };
+
+/** Load last MAX_LOGS entries from the DB into the in-memory array on startup. */
+export async function initLogsFromDB(): Promise<void> {
+  if (logsSeeded) return;
+  logsSeeded = true;
+  try {
+    const rows = await db
+      .select()
+      .from(activityLogsTable)
+      .orderBy(desc(activityLogsTable.createdAt))
+      .limit(MAX_LOGS);
+    if (rows.length === 0) return;
+    const dbLogs: LogEntry[] = rows.reverse().map((r) => ({
+      id: String(r.id),
+      timestamp: r.createdAt.toISOString(),
+      level: (r.level as LogLevel) ?? "info",
+      source: (r.source as LogSource) ?? "system",
+      message: r.message,
+      ...(r.action != null ? { action: r.action } : {}),
+    }));
+    logs = dbLogs;
+  } catch (err) {
+    // Non-fatal — fall back to seed logs
+  }
+}
+
+/** Persist a log entry to the DB (fire-and-forget). */
+function persistLog(entry: LogEntry): void {
+  db.insert(activityLogsTable)
+    .values({
+      level: entry.level,
+      source: entry.source,
+      message: entry.message,
+      ...(entry.action != null ? { action: entry.action } : {}),
+    })
+    .catch(() => {
+      // Non-fatal
+    });
+}
 
 export function getLogs(): LogEntry[] {
   return [...logs];
@@ -91,12 +133,16 @@ export function appendLog(
   if (logs.length > MAX_LOGS) {
     logs = logs.slice(logs.length - MAX_LOGS);
   }
+  // Persist to DB asynchronously
+  persistLog(entry);
   return entry;
 }
 
 export function clearLogs(): number {
   const count = logs.length;
-  logs = [];
+  logs = [...seedLogs];
+  // Clear DB too (fire-and-forget)
+  db.delete(activityLogsTable).catch(() => null);
   return count;
 }
 

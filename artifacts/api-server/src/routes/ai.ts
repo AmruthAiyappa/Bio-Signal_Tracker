@@ -5,6 +5,7 @@ import {
 } from "@workspace/api-zod";
 import { appendLog } from "../lib/store.js";
 import { broadcastLogAppend } from "../lib/socketio.js";
+import { openai } from "@workspace/integrations-openai-ai-server";
 
 const router: IRouter = Router();
 
@@ -27,6 +28,9 @@ const PHONETIC_CORRECTIONS: [RegExp, string][] = [
   [/\bu\s*tube\b/gi, "youtube"],
   [/\byou\s*tube\b/gi, "youtube"],
   [/\bgit\s*hub\b/gi, "github"],
+  [/\bget\s*hub\b/gi, "github"],
+  [/\bget\s*her\b/gi, "github"],
+  [/\bgit\s*her\b/gi, "github"],
   [/\bwiki\b/gi, "wikipedia"],
   [/\bgee\s*mail\b/gi, "gmail"],
   [/\bchat\s*g\s*p\s*t\b/gi, "chatgpt"],
@@ -52,6 +56,8 @@ const PHONETIC_CORRECTIONS: [RegExp, string][] = [
   [/\btell\s+me\s+(?:the\s+)?date\b/gi, "what date"],
   [/\busd\s+to\s+inr\b/gi, "dollar to rupees"],
   [/\bdollar\s+(?:in|to)\s+rupees?\b/gi, "dollar to rupees"],
+  [/\btop\s+listen\b/gi, "stop listening"],
+  [/\btop\s+record\b/gi, "stop listening"],
 ];
 
 function normalize(raw: string): string {
@@ -64,7 +70,7 @@ function normalize(raw: string): string {
 }
 
 // ---------------------------------------------------------------------------
-// Site map
+// Site maps
 // ---------------------------------------------------------------------------
 const SITE_MAP: Record<string, string> = {
   youtube: "https://youtube.com",
@@ -88,6 +94,34 @@ const SITE_MAP: Record<string, string> = {
   amazon: "https://amazon.com",
   stackoverflow: "https://stackoverflow.com",
   replit: "https://replit.com",
+  flipkart: "https://flipkart.com",
+  swiggy: "https://swiggy.com",
+  zomato: "https://zomato.com",
+  notion: "https://notion.so",
+  figma: "https://figma.com",
+  canva: "https://canva.com",
+  whatsapp: "https://web.whatsapp.com",
+  telegram: "https://web.telegram.org",
+  zoom: "https://zoom.us",
+  meet: "https://meet.google.com",
+  calendar: "https://calendar.google.com",
+};
+
+const SITE_SEARCH_MAP: Record<string, string> = {
+  youtube: "https://youtube.com/search?q={q}",
+  amazon: "https://amazon.com/s?k={q}",
+  flipkart: "https://flipkart.com/search?q={q}",
+  reddit: "https://reddit.com/search/?q={q}",
+  github: "https://github.com/search?q={q}",
+  twitter: "https://twitter.com/search?q={q}",
+  netflix: "https://netflix.com/search?q={q}",
+  spotify: "https://open.spotify.com/search/{q}",
+  linkedin: "https://linkedin.com/search/results/all/?keywords={q}",
+  stackoverflow: "https://stackoverflow.com/search?q={q}",
+  wikipedia: "https://en.wikipedia.org/wiki/Special:Search?search={q}",
+  google: "https://google.com/search?q={q}",
+  maps: "https://maps.google.com/maps?q={q}",
+  news: "https://news.google.com/search?q={q}",
 };
 
 interface CommandMapping {
@@ -98,6 +132,11 @@ interface CommandMapping {
 
 function parseCommand(raw: string): CommandMapping {
   const t = normalize(raw);
+
+  // Stop listening — highest priority
+  if (/\bstop\s+listen(?:ing)?\b|\bstop\s+voice\b|\bgo\s+(?:to\s+)?idle\b|\bstop\s+mic\b/.test(t)
+    || /^\s*stop\s*$/.test(t))
+    return { action: "voice", target: "idle", response: "Returning to idle." };
 
   // Navigation
   if (/\bgo\s+back\b|\bback\b|\bprevious\s+page\b/.test(t))
@@ -112,16 +151,16 @@ function parseCommand(raw: string): CommandMapping {
     return { action: "tab", target: "close", response: "Closing the current tab." };
 
   // Scroll
-  if (/\bscroll\s+to\s+top\b|\bjump\s+to\s+top\b|\btop\s+of\s+page\b/.test(t))
+  if (/\bscroll\s+to\s+top\b|\bjump\s+to\s+top\b|\btop\s+of\s+(?:the\s+)?page\b/.test(t))
     return { action: "scroll", target: "top", response: "Scrolling to top." };
-  if (/\bscroll\s+to\s+bottom\b|\bjump\s+to\s+bottom\b|\bbottom\s+of\s+page\b/.test(t))
+  if (/\bscroll\s+to\s+bottom\b|\bjump\s+to\s+bottom\b|\bbottom\s+of\s+(?:the\s+)?page\b/.test(t))
     return { action: "scroll", target: "bottom", response: "Scrolling to bottom." };
   if (/\bscroll\s+down\b|\bpage\s+down\b|\bmove\s+down\b|\bgo\s+down\b/.test(t))
     return { action: "scroll", target: "down", response: "Scrolling down." };
   if (/\bscroll\s+up\b|\bpage\s+up\b|\bmove\s+up\b|\bgo\s+up\b/.test(t))
     return { action: "scroll", target: "up", response: "Scrolling up." };
 
-  // Click / select
+  // Text/click
   if (/\bselect\s+all\b|\bhighlight\s+all\b/.test(t))
     return { action: "selectAll", target: "document", response: "Selecting all." };
   if (/\bcopy\b/.test(t))
@@ -131,7 +170,7 @@ function parseCommand(raw: string): CommandMapping {
   if (/\bclick\b|\bpress\b|\btap\b/.test(t))
     return { action: "click", target: "focused", response: "Click dispatched." };
 
-  // Zoom
+  // Zoom / fullscreen
   if (/\bzoom\s+in\b|\bmake\s+(?:it\s+)?bigger\b|\bincrease\s+zoom\b/.test(t))
     return { action: "zoom", target: "in", response: "Zooming in." };
   if (/\bzoom\s+out\b|\bmake\s+(?:it\s+)?smaller\b|\bdecrease\s+zoom\b/.test(t))
@@ -142,9 +181,9 @@ function parseCommand(raw: string): CommandMapping {
     return { action: "fullscreen", target: "toggle", response: "Toggling fullscreen." };
 
   // Media
-  if (/\bvolume\s+up\b|\blouder\b|\bincrease\s+volume\b/.test(t))
+  if (/\bvolume\s+up\b|\blouder\b|\bincrease\s+volume\b|\bturn\s+(?:it\s+)?up\b/.test(t))
     return { action: "media", target: "volume_up", response: "Increasing volume." };
-  if (/\bvolume\s+down\b|\bquieter\b|\bdecrease\s+volume\b/.test(t))
+  if (/\bvolume\s+down\b|\bquieter\b|\bdecrease\s+volume\b|\bturn\s+(?:it\s+)?down\b/.test(t))
     return { action: "media", target: "volume_down", response: "Decreasing volume." };
   if (/\bunmute\b/.test(t))
     return { action: "media", target: "unmute", response: "Unmuting audio." };
@@ -152,10 +191,10 @@ function parseCommand(raw: string): CommandMapping {
     return { action: "media", target: "mute", response: "Muting audio." };
   if (/\bplay\b|\bresume\b/.test(t))
     return { action: "media", target: "play", response: "Playing media." };
-  if (/\bpause\b/.test(t))
+  if (/\bpause\b|\bfreeze\b/.test(t))
     return { action: "media", target: "pause", response: "Pausing media." };
 
-  // Time / date info (India / IST)
+  // Time / date / info (India / IST)
   if (/\bwhat\s+time\b|\bcurrent\s+time\b|\btime\s+now\b/.test(t)) {
     const time = new Date().toLocaleTimeString("en-IN", {
       hour: "2-digit", minute: "2-digit", second: "2-digit",
@@ -173,29 +212,72 @@ function parseCommand(raw: string): CommandMapping {
   if (/\bindian\s+currency\b|\bcurrency\s+of\s+india\b/.test(t))
     return { action: "info", target: "currency", response: "The currency of India is the Indian Rupee (₹), code INR." };
   if (/\bdollar\s+to\s+rupees?\b|\b1\s+dollar\b|\bone\s+dollar\b/.test(t))
-    return { action: "info", target: "exchange_rate", response: "1 US Dollar is approximately ₹83–85 Indian Rupees. Check Google Finance for the live rate." };
+    return { action: "info", target: "exchange_rate", response: "1 US Dollar ≈ ₹83–85 Indian Rupees. Check Google Finance for the live rate." };
   if (/\bcapital\s+of\s+india\b/.test(t))
     return { action: "info", target: "capital", response: "The capital of India is New Delhi." };
   if (/\bpopulation\s+of\s+india\b/.test(t))
     return { action: "info", target: "population", response: "India's population is approximately 1.44 billion people." };
 
   // Dashboard actions
-  if (/\bclear\s+logs?\b|\breset\s+logs?\b/.test(t))
+  if (/\bclear\s+logs?\b|\breset\s+logs?\b|\bwipe\s+logs?\b/.test(t))
     return { action: "dashboard", target: "clear_logs", response: "Clearing activity logs." };
   if (/\bshow\s+settings?\b|\bopen\s+settings?\b/.test(t))
     return { action: "dashboard", target: "show_settings", response: "Showing settings panel." };
-  if (/\btoggle\s+sim(?:ulation)?\b/.test(t))
+  if (/\btoggle\s+sim(?:ulation)?\b|\bstart\s+sim\b|\bstop\s+sim\b/.test(t))
     return { action: "dashboard", target: "toggle_sim", response: "Toggling biosignal simulation." };
   if (/\btoggle\s+voice\b|\benable\s+voice\b|\bdisable\s+voice\b/.test(t))
     return { action: "dashboard", target: "toggle_voice", response: "Toggling voice system." };
-  if (/\bstop\s+listen(?:ing)?\b|\bstop\s+voice\b|\bgo\s+(?:to\s+)?idle\b/.test(t))
-    return { action: "voice", target: "idle", response: "Returning to idle." };
 
-  // Search
-  const searchMatch = t.match(/\bsearch\s+(?:for\s+)?(.+)/);
+  // Search in specific site: "search for X in youtube"
+  const siteSearchMatch = t.match(/\bsearch\s+(?:for\s+)?(.+?)\s+(?:in|on)\s+(\w+)\b/) ??
+    t.match(/\blook\s+(?:up|for)\s+(.+?)\s+(?:in|on)\s+(\w+)\b/);
+  if (siteSearchMatch) {
+    const q = siteSearchMatch[1].trim();
+    const site = siteSearchMatch[2].trim();
+    if (SITE_SEARCH_MAP[site]) {
+      const url = SITE_SEARCH_MAP[site].replace("{q}", encodeURIComponent(q));
+      const sName = site.charAt(0).toUpperCase() + site.slice(1);
+      return { action: "open", target: url, response: `Searching ${sName} for "${q}".` };
+    }
+  }
+
+  // Generic search — uses context if provided later
+  const searchMatch = t.match(/\bsearch\s+(?:for\s+)?(.+)/) ??
+    t.match(/\blook\s+(?:up|for)\s+(.+)/) ??
+    t.match(/\bfind\s+(?:me\s+)?(.+)/) ??
+    t.match(/\bgoogle\s+(?:for\s+)?(.+)/);
   if (searchMatch) {
     const q = searchMatch[1].trim();
     return { action: "open", target: `https://google.com/search?q=${encodeURIComponent(q)}`, response: `Searching for "${q}".` };
+  }
+
+  // Navigate to / directions
+  const navMatch = t.match(/\bnavigate\s+to\s+(.+)/) ??
+    t.match(/\bdirections?\s+to\s+(.+)/) ??
+    t.match(/\bshow\s+me\s+(.+)\s+on\s+(?:the\s+)?map\b/);
+  if (navMatch) {
+    const place = navMatch[1].trim();
+    return { action: "open", target: `https://maps.google.com/maps?q=${encodeURIComponent(place)}`, response: `Opening directions to "${place}".` };
+  }
+
+  // Weather
+  const weatherMatch = t.match(/\bweather\s+(?:in|for|at)\s+(.+)/) ??
+    t.match(/\bwhat(?:'s| is)\s+the\s+weather\s+(?:in|at)\s+(.+)/);
+  if (weatherMatch) {
+    const place = weatherMatch[1].trim();
+    return { action: "open", target: `https://google.com/search?q=weather+${encodeURIComponent(place)}`, response: `Checking weather in "${place}".` };
+  }
+
+  // Play on platform
+  const playMatch = t.match(/\bplay\s+(.+?)\s+on\s+(spotify|youtube)\b/) ??
+    t.match(/\bplay\s+(.+?)\s+(?:song|music|video)\b/);
+  if (playMatch) {
+    const q = playMatch[1].trim();
+    const platform = playMatch[2] ?? "youtube";
+    const tmpl = SITE_SEARCH_MAP[platform];
+    const url = tmpl ? tmpl.replace("{q}", encodeURIComponent(q)) : `https://youtube.com/search?q=${encodeURIComponent(q)}`;
+    const pName = platform.charAt(0).toUpperCase() + platform.slice(1);
+    return { action: "open", target: url, response: `Playing "${q}" on ${pName}.` };
   }
 
   // Named sites
@@ -213,13 +295,66 @@ function parseCommand(raw: string): CommandMapping {
     return { action: "open", target: url, response: `Opening ${raw2}.` };
   }
 
-  return {
-    action: "unknown",
-    target: raw,
-    response: `Command not recognized: "${raw}".`,
-  };
+  return { action: "unknown", target: raw, response: `Command not recognized: "${raw}".` };
 }
 
+// ---------------------------------------------------------------------------
+// OpenAI system prompt for natural-language fallback
+// ---------------------------------------------------------------------------
+const OPENAI_SYSTEM_PROMPT = `You are a precise voice command parser for a biosignal-driven Human-Computer Interface system.
+Parse the user's spoken command and return ONLY a valid JSON object — no markdown, no explanation, no code fences.
+
+Required JSON fields:
+- "action": one of "navigate"|"tab"|"scroll"|"selectAll"|"copy"|"paste"|"click"|"zoom"|"fullscreen"|"media"|"open"|"info"|"dashboard"|"voice"|"unknown"
+- "target": the specific target (examples below)
+- "response": a short natural-language confirmation sentence
+
+Action/target pairs:
+- navigate: "back" | "forward" | "refresh"
+- tab: "new" | "close"
+- scroll: "up" | "down" | "top" | "bottom"
+- zoom: "in" | "out" | "reset"
+- fullscreen: "toggle"
+- media: "play" | "pause" | "mute" | "unmute" | "volume_up" | "volume_down"
+- open: full URL (e.g. "https://netflix.com", "https://google.com/search?q=cats")
+- info: topic string; put the answer in "response"
+- dashboard: "clear_logs" | "show_settings" | "toggle_sim" | "toggle_voice"
+- voice: "idle" (stop listening / go idle)
+- unknown: raw command text
+
+Rules:
+1. Map any website mention to its URL: "take me to netflix" → open https://netflix.com
+2. Any search request → open with a search URL: Google, YouTube, Amazon, etc. as appropriate
+3. "stop", "stop listening", "go idle" → voice/idle
+4. Factual questions → info action, answer in response field
+5. If genuinely unclear → unknown
+
+Return ONLY the JSON object.`;
+
+async function llmFallback(raw: string): Promise<CommandMapping> {
+  try {
+    const completion = await openai.chat.completions.create({
+      model: "gpt-5-mini",
+      max_completion_tokens: 256,
+      messages: [
+        { role: "system", content: OPENAI_SYSTEM_PROMPT },
+        { role: "user", content: raw },
+      ],
+    });
+    const text = completion.choices[0]?.message?.content?.trim() ?? "";
+    // Strip markdown fences if model ignores instructions
+    const clean = text.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "").trim();
+    const parsed = JSON.parse(clean) as CommandMapping;
+    if (parsed.action && parsed.target && parsed.response) return parsed;
+  } catch {
+    // fall through to unknown
+  }
+  return { action: "unknown", target: raw, response: `Could not understand: "${raw}".` };
+}
+
+// ---------------------------------------------------------------------------
+// Route
+// ---------------------------------------------------------------------------
 router.post("/ai/process", async (req, res): Promise<void> => {
   const parsed = ProcessAiCommandBody.safeParse(req.body);
   if (!parsed.success) {
@@ -228,9 +363,15 @@ router.post("/ai/process", async (req, res): Promise<void> => {
   }
 
   const { command } = parsed.data;
-  const mapping = parseCommand(command);
-  const confidence =
-    mapping.action === "unknown" ? 0.28 : 0.85 + Math.random() * 0.12;
+  let mapping = parseCommand(command);
+
+  // Unknown → LLM fallback
+  if (mapping.action === "unknown") {
+    req.log.info({ command }, "Pattern match failed — falling back to LLM");
+    mapping = await llmFallback(command);
+  }
+
+  const confidence = mapping.action === "unknown" ? 0.2 : 0.88 + Math.random() * 0.1;
 
   const entry = appendLog(
     mapping.action === "unknown" ? "warning" : "success",

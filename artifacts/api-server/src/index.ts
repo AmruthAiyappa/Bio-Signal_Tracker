@@ -18,6 +18,11 @@ if (Number.isNaN(port) || port <= 0) {
 const httpServer = createServer(app);
 initSocketIO(httpServer);
 
+// Seed in-memory log store from the database (non-blocking)
+import("./lib/store.js").then(({ initLogsFromDB }) => {
+  initLogsFromDB().catch(() => null);
+}).catch(() => null);
+
 httpServer.listen(port, () => {
   logger.info({ port }, "Server listening");
 });

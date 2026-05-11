@@ -77,6 +77,9 @@ export default function Dashboard() {
   // Fullscreen state
   const [isFullscreen, setIsFullscreen] = useState(false);
 
+  // Voice context — tracks last opened site for context-aware search (e.g. YouTube, Amazon)
+  const [lastOpenedSite, setLastOpenedSite] = useState<string | null>(null);
+
   useEffect(() => {
     const handleFullscreenChange = () => setIsFullscreen(!!document.fullscreenElement);
     document.addEventListener("fullscreenchange", handleFullscreenChange);
@@ -154,7 +157,7 @@ export default function Dashboard() {
     startListening(
       (text) => {
         setTranscript(text);
-        const cmd = processCommand(text);
+        const cmd = processCommand(text, { lastSite: lastOpenedSite });
         socket.emit("command:execute", { command: text, ...cmd });
 
         // Handle "stop listening" immediately — don't send to AI, don't re-enable mic
@@ -168,6 +171,11 @@ export default function Dashboard() {
 
         // Execute the command (opens URLs, scrolls, etc.)
         executeCommand(cmd);
+
+        // Track which site was opened for context-aware follow-up commands
+        if (cmd.action === "open" && cmd.siteName) {
+          setLastOpenedSite(cmd.siteName);
+        }
 
         socket.emit("voice:setStatus", "processing");
 
@@ -203,6 +211,17 @@ export default function Dashboard() {
     stopListening();
     socket.emit("voice:setStatus", "idle");
   };
+
+  // Auto-start listening once the socket connects (fires exactly once)
+  const hasAutoStartedRef = useRef(false);
+  useEffect(() => {
+    if (!isConnected || !isSupported() || hasAutoStartedRef.current) return;
+    hasAutoStartedRef.current = true;
+    const timer = setTimeout(() => {
+      if (!getIsListening()) handleStartListening();
+    }, 800);
+    return () => clearTimeout(timer);
+  }, [isConnected]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleClearLogs = () => {
     clearLogs.mutate(undefined, {
@@ -451,6 +470,11 @@ export default function Dashboard() {
               <CardTitle className="text-sm font-semibold uppercase flex items-center gap-2 text-muted-foreground tracking-wider">
                 <Mic className="h-4 w-4" />
                 Voice Interface
+                {lastOpenedSite && (
+                  <Badge variant="outline" className="ml-auto text-[10px] border-primary/40 text-primary uppercase tracking-widest normal-case font-mono">
+                    ctx: {lastOpenedSite}
+                  </Badge>
+                )}
               </CardTitle>
             </CardHeader>
             <CardContent className="pt-6">
