@@ -631,17 +631,9 @@ export function executeCommand(result: CommandResult): void {
       else if (result.target === "refresh") location.reload();
       break;
     case "tab":
-      if (result.target === "new") {
-        const nt = document.createElement("a");
-        nt.href = "about:blank";
-        nt.target = "_blank";
-        nt.rel = "noopener noreferrer";
-        document.body.appendChild(nt);
-        nt.click();
-        document.body.removeChild(nt);
-      } else if (result.target === "close") {
-        window.close();
-      }
+      // "new" is handled by the dashboard URLLaunchCard (user must click — popup blockers
+      // treat programmatic anchor clicks identically to window.open inside iframes).
+      if (result.target === "close") window.close();
       break;
     case "scroll":
       if (result.target === "top") window.scrollTo({ top: 0, behavior: "smooth" });
@@ -687,17 +679,11 @@ export function executeCommand(result: CommandResult): void {
       else if (result.target === "volume_down" && media) media.volume = Math.max(0, media.volume - 0.1);
       break;
     }
-    case "open": {
-      // Programmatic anchor click works better than window.open in iframe contexts
-      const a = document.createElement("a");
-      a.href = result.target;
-      a.target = "_blank";
-      a.rel = "noopener noreferrer";
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
+    case "open":
+      // URL opening is handled exclusively by the dashboard URLLaunchCard.
+      // Programmatic clicks are blocked by popup blockers inside iframes;
+      // the card requires a real user click which always works.
       break;
-    }
     case "info":
       // Response text is shown in the UI — no DOM action needed
       break;

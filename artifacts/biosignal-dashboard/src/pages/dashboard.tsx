@@ -27,7 +27,9 @@ import {
   Download,
   Maximize2,
   Minimize2,
-  HelpCircle
+  HelpCircle,
+  ExternalLink,
+  X
 } from "lucide-react";
 import { LineChart, Line, ResponsiveContainer } from "recharts";
 import { startListening, stopListening, isSupported, getIsListening } from "../utils/voice";
@@ -80,8 +82,12 @@ export default function Dashboard() {
   // Voice context — tracks last opened site for context-aware search (e.g. YouTube, Amazon)
   const [lastOpenedSite, setLastOpenedSite] = useState<string | null>(null);
 
-  // Last URL the voice tried to open — shown as a manual fallback link if popup was blocked
+  // URL queued by a voice command — user must click the launch card to open it
+  // (programmatic window.open / anchor clicks are blocked by popup blockers inside iframes)
   const [lastOpenUrl, setLastOpenUrl] = useState<{ url: string; label: string } | null>(null);
+
+  // Zoom level (1 = 100%) — tracked in state so the indicator badge updates
+  const [zoomLevel, setZoomLevel] = useState(1);
 
   // Always-fresh settings ref so voice callbacks never read stale state
   const settingsRef = useRef(settings);
@@ -176,20 +182,35 @@ export default function Dashboard() {
           return;
         }
 
-        // Execute the command (scrolls, zooms, media, etc.)
+        // Clear any pending URL card — new command supersedes previous
+        setLastOpenUrl(null);
+
+        // Execute the command (scrolls, zooms, media, navigate, etc.)
         executeCommand(cmd);
 
-        // ── "open" commands ────────────────────────────────────────────────
-        // executeCommand already fires the anchor click; also keep a fallback
-        // link visible so the user can manually open it if the popup was blocked.
+        // ── URL-opening commands ───────────────────────────────────────────
+        // "open" and "tab:new" require a real user click to bypass popup blockers.
+        // Queue the URL so the URLLaunchCard appears; the user clicks the button.
         if (cmd.action === "open") {
           if (cmd.siteName) setLastOpenedSite(cmd.siteName);
           setLastOpenUrl({ url: cmd.target, label: cmd.label });
         }
+        if (cmd.action === "tab" && cmd.target === "new") {
+          setLastOpenUrl({ url: "about:blank", label: "New Tab" });
+        }
+
+        // ── Zoom: track level in state so the badge updates ───────────────
+        if (cmd.action === "zoom") {
+          const snap = [0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2];
+          setZoomLevel((cur) => {
+            const idx = snap.findIndex((v) => v >= cur - 0.01);
+            if (cmd.target === "in") return snap[Math.min((idx < 0 ? snap.length - 1 : idx) + 1, snap.length - 1)] ?? 1.1;
+            if (cmd.target === "out") return snap[Math.max((idx < 0 ? 0 : idx) - 1, 0)] ?? 0.9;
+            return 1;
+          });
+        }
 
         // ── Dashboard commands ─────────────────────────────────────────────
-        // These are pure UI actions — execute them directly here; executeCommand
-        // leaves them as no-ops so the component can decide what to do.
         if (cmd.action === "dashboard") {
           if (cmd.target === "clear_logs") handleClearLogs();
           else if (cmd.target === "toggle_sim")
@@ -363,6 +384,20 @@ export default function Dashboard() {
               <span className="text-destructive">{logsSummary?.byLevel.error ?? 0} E</span>
             </div>
           </div>
+
+          {zoomLevel !== 1 && (
+            <button
+              className="flex items-center gap-1.5 px-3 py-1 bg-primary/10 border border-primary/30 rounded-md text-primary text-xs font-bold uppercase tracking-widest hover:bg-primary/20 transition-colors"
+              onClick={() => {
+                const el = document.documentElement as HTMLElement & { style: CSSStyleDeclaration & { zoom?: string } };
+                el.style.zoom = "1";
+                setZoomLevel(1);
+              }}
+              title="Click to reset zoom"
+            >
+              ZOOM {Math.round(zoomLevel * 100)}%
+            </button>
+          )}
 
           <Button 
             variant="ghost" 
@@ -559,25 +594,51 @@ export default function Dashboard() {
                     </div>
                   )}
                   
-                  {/* Fallback link — shown when popup may have been blocked */}
-                  {lastOpenUrl && (
-                    <div className="bg-background border border-primary/30 p-3 rounded-md flex items-center justify-between gap-2">
-                      <span className="text-[10px] text-muted-foreground uppercase font-bold tracking-widest shrink-0">Open</span>
-                      <a
-                        href={lastOpenUrl.url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="text-xs text-primary hover:underline truncate flex-1"
-                        onClick={() => setLastOpenUrl(null)}
+                  {/* URL Launch Card — appears when a voice command targets a URL.
+                      A direct user click is required because browsers block programmatic
+                      window.open / anchor clicks inside iframes (popup blocker policy). */}
+                  <AnimatePresence>
+                    {lastOpenUrl && (
+                      <motion.div
+                        key={lastOpenUrl.url}
+                        initial={{ opacity: 0, y: -8, scale: 0.97 }}
+                        animate={{ opacity: 1, y: 0, scale: 1 }}
+                        exit={{ opacity: 0, y: -8, scale: 0.97 }}
+                        transition={{ duration: 0.18 }}
+                        className="rounded-lg border-2 border-primary bg-primary/10 overflow-hidden"
                       >
-                        {lastOpenUrl.label} ↗
-                      </a>
-                      <button
-                        className="text-muted-foreground hover:text-foreground text-xs shrink-0"
-                        onClick={() => setLastOpenUrl(null)}
-                      >✕</button>
-                    </div>
-                  )}
+                        <div className="flex items-center justify-between px-3 pt-3 pb-1">
+                          <div className="flex items-center gap-1.5">
+                            <ExternalLink className="h-3.5 w-3.5 text-primary" />
+                            <span className="text-[10px] text-primary font-bold uppercase tracking-widest">Ready to Open</span>
+                          </div>
+                          <button
+                            onClick={() => setLastOpenUrl(null)}
+                            className="text-muted-foreground hover:text-foreground transition-colors p-0.5"
+                            aria-label="Dismiss"
+                          >
+                            <X className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                        <div className="px-3 pb-1">
+                          <p className="text-sm font-semibold text-foreground">{lastOpenUrl.label}</p>
+                          <p className="text-[10px] text-muted-foreground truncate">{lastOpenUrl.url}</p>
+                        </div>
+                        <div className="px-3 pb-3 pt-1">
+                          <a
+                            href={lastOpenUrl.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            onClick={() => setLastOpenUrl(null)}
+                            className="flex items-center justify-center gap-2 w-full bg-primary text-primary-foreground rounded-md py-2.5 font-bold text-sm tracking-wide hover:bg-primary/90 active:scale-[0.98] transition-all"
+                          >
+                            <ExternalLink className="h-4 w-4" />
+                            TAP TO OPEN
+                          </a>
+                        </div>
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
 
                   <div className="flex gap-3">
                     <Button 
