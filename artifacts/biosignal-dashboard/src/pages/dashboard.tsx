@@ -169,37 +169,41 @@ export default function Dashboard() {
     socket.emit("voice:setStatus", "listening");
     startListening(
       (text) => {
-        setTranscript(text);
+        // Parse first — everything else flows from the command
         const cmd = processCommand(text, { lastSite: lastOpenedSite });
-        socket.emit("command:execute", { command: text, ...cmd });
 
-        // Handle "stop listening" immediately — don't send to AI, don't re-enable mic
+        // ── STOP LISTENING — handle immediately before anything else ──────
         if (cmd.action === "voice" && cmd.target === "idle") {
           stopListening();
+          setTranscript(text);
           setAiResponse(cmd.response);
           setAiConfidence(null);
           socket.emit("voice:setStatus", "idle");
           return;
         }
 
-        // Clear any pending URL card — new command supersedes previous
-        setLastOpenUrl(null);
+        // ── URL OPENING — MUST happen synchronously as the very first action
+        // The speech-recognition onresult callback carries user activation (trusted
+        // event). window.open() is allowed here — but ONLY if called before any
+        // async I/O or React state updates, which would yield the JS call stack and
+        // cause browsers to revoke the activation. Calling it first guarantees it.
+        // Returns null when blocked (sandboxed iframe / popup blocker) → fall back
+        // to the launch card which requires one tap.
+        let urlBlocked = false;
+        if (cmd.action === "open" || (cmd.action === "tab" && cmd.target === "new")) {
+          const urlToOpen = cmd.action === "open" ? cmd.target : "about:blank";
+          const win = window.open(urlToOpen, "_blank");
+          if (!win) {
+            urlBlocked = true;
+          } else {
+            win.opener = null;
+          }
+          if (cmd.action === "open" && cmd.siteName) setLastOpenedSite(cmd.siteName);
+        }
 
-        // Execute the command (scrolls, zooms, media, navigate, etc.)
+        // ── Remaining synchronous DOM actions (zoom, scroll, media, etc.) ─
         executeCommand(cmd);
 
-        // ── URL-opening commands ───────────────────────────────────────────
-        // "open" and "tab:new" require a real user click to bypass popup blockers.
-        // Queue the URL so the URLLaunchCard appears; the user clicks the button.
-        if (cmd.action === "open") {
-          if (cmd.siteName) setLastOpenedSite(cmd.siteName);
-          setLastOpenUrl({ url: cmd.target, label: cmd.label });
-        }
-        if (cmd.action === "tab" && cmd.target === "new") {
-          setLastOpenUrl({ url: "about:blank", label: "New Tab" });
-        }
-
-        // ── Zoom: track level in state so the badge updates ───────────────
         if (cmd.action === "zoom") {
           const snap = [0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2];
           setZoomLevel((cur) => {
@@ -210,7 +214,6 @@ export default function Dashboard() {
           });
         }
 
-        // ── Dashboard commands ─────────────────────────────────────────────
         if (cmd.action === "dashboard") {
           if (cmd.target === "clear_logs") handleClearLogs();
           else if (cmd.target === "toggle_sim")
@@ -219,6 +222,15 @@ export default function Dashboard() {
             handleToggleVoice(!(settingsRef.current?.voiceEnabled ?? true));
         }
 
+        // ── React state updates (after synchronous DOM work) ──────────────
+        setTranscript(text);
+        setLastOpenUrl(
+          urlBlocked
+            ? { url: cmd.action === "open" ? cmd.target : "about:blank", label: cmd.label }
+            : null
+        );
+
+        socket.emit("command:execute", { command: text, ...cmd });
         socket.emit("voice:setStatus", "processing");
 
         processAi.mutate({ data: { command: text, context: "dashboard" } }, {
