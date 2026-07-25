@@ -253,6 +253,33 @@ const RULES: CommandRule[] = [
     }),
   },
 
+  // ── Play on Spotify / YouTube ─────────────────────────────────────────────
+  // MUST be before the generic /\bplay\b/ rule — otherwise "play X on youtube"
+  // matches the generic play rule first and never reaches this handler.
+  {
+    patterns: [
+      /\bplay\s+(.+?)\s+on\s+spotify\b/,
+      /\bplay\s+(.+?)\s+on\s+youtube\b/,
+      /\bplay\s+(.+?)\s+(?:song|music|video)\b/,
+    ],
+    handler: (lower) => {
+      const m =
+        lower.match(/\bplay\s+(.+?)\s+on\s+(spotify|youtube)\b/) ??
+        lower.match(/\bplay\s+(.+?)\s+(?:song|music|video)\b/);
+      const query = m?.[1]?.trim() ?? lower;
+      const platform = m?.[2] ?? "youtube";
+      const { url } = buildSearchUrl(query, platform);
+      const platformName = platform.charAt(0).toUpperCase() + platform.slice(1);
+      return {
+        action: "open",
+        target: url,
+        label: `Play on ${platformName}: ${query}`,
+        siteName: platform,
+        response: `Playing "${query}" on ${platformName}.`,
+      };
+    },
+  },
+
   // ── Media ────────────────────────────────────────────────────────────────
   {
     patterns: [/\bvolume\s+up\b/, /\blouder\b/, /\bincrease\s+volume\b/, /\bturn\s+(?:it\s+)?up\b/],
@@ -460,6 +487,7 @@ const RULES: CommandRule[] = [
       return {
         action: "open",
         target: url,
+        siteName: site ?? undefined,
         label: `Search ${siteName}: ${query}`,
         response: `Searching ${siteName} for "${query}".`,
       };
@@ -481,13 +509,15 @@ const RULES: CommandRule[] = [
         lower.match(/\bfind\s+(?:me\s+)?(.+)/) ??
         lower.match(/\bgoogle\s+(?:for\s+)?(.+)/);
       const query = m?.[1]?.trim() ?? lower;
-      const { url, siteName } = buildSearchUrl(query, ctx.lastSite);
-      const contextNote = ctx.lastSite && ctx.lastSite !== "google"
+      const effectiveSite = ctx.lastSite ?? null;
+      const { url, siteName } = buildSearchUrl(query, effectiveSite);
+      const contextNote = effectiveSite && effectiveSite !== "google"
         ? ` (in ${siteName} — your current context)`
         : "";
       return {
         action: "open",
         target: url,
+        siteName: effectiveSite ?? undefined,
         label: `Search${contextNote}: ${query}`,
         response: `Searching ${siteName} for "${query}".`,
       };
@@ -536,30 +566,6 @@ const RULES: CommandRule[] = [
         target: `https://google.com/search?q=weather+${encodeURIComponent(place)}`,
         label: `Weather in ${place}`,
         response: `Checking weather in "${place}".`,
-      };
-    },
-  },
-
-  // ── Play on Spotify / YouTube ────────────────────────────────────────────
-  {
-    patterns: [
-      /\bplay\s+(.+?)\s+on\s+spotify\b/,
-      /\bplay\s+(.+?)\s+on\s+youtube\b/,
-      /\bplay\s+(.+?)\s+(?:song|music|video)\b/,
-    ],
-    handler: (lower) => {
-      const m =
-        lower.match(/\bplay\s+(.+?)\s+on\s+(spotify|youtube)\b/) ??
-        lower.match(/\bplay\s+(.+?)\s+(?:song|music|video)\b/);
-      const query = m?.[1]?.trim() ?? lower;
-      const platform = m?.[2] ?? "youtube";
-      const { url } = buildSearchUrl(query, platform);
-      const platformName = platform.charAt(0).toUpperCase() + platform.slice(1);
-      return {
-        action: "open",
-        target: url,
-        label: `Play on ${platformName}`,
-        response: `Playing "${query}" on ${platformName}.`,
       };
     },
   },

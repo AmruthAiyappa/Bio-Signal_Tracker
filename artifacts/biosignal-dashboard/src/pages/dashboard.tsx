@@ -10,6 +10,7 @@ import {
   useUpdateSettings,
   getGetLogsQueryKey,
   getGetLogsSummaryQueryKey,
+  getGetSettingsQueryKey,
   LogEntry
 } from "@workspace/api-client-react";
 import {
@@ -89,9 +90,26 @@ export default function Dashboard() {
   // Zoom level (1 = 100%) — tracked in state so the indicator badge updates
   const [zoomLevel, setZoomLevel] = useState(1);
 
-  // Always-fresh settings ref so voice callbacks never read stale state
+  // Always-fresh refs so voice callbacks never read stale React state.
+  // React function closures capture variables from the render they were created in;
+  // refs are mutable objects shared across all renders, so reading .current always
+  // gives the latest value — critical for long-lived callbacks like the SR handler.
   const settingsRef = useRef(settings);
   useEffect(() => { settingsRef.current = settings; });
+
+  // Keep lastOpenedSite fresh in a ref so the voice callback (captured once in
+  // handleStartListening) always uses the latest site context for search commands.
+  const lastOpenedSiteRef = useRef<string | null>(null);
+  useEffect(() => { lastOpenedSiteRef.current = lastOpenedSite; }, [lastOpenedSite]);
+
+  // DOM ref for the settings section — scrolled to when "show settings" fires.
+  const settingsPanelRef = useRef<HTMLDivElement>(null);
+
+  // Handler refs — each points to the latest version of each handler so voice
+  // commands that fire after re-renders don't call stale closures.
+  const handleClearLogsRef = useRef<() => void>(() => {});
+  const handleToggleSimRef = useRef<(v: boolean) => void>(() => {});
+  const handleToggleVoiceRef = useRef<(v: boolean) => void>(() => {});
 
   useEffect(() => {
     const handleFullscreenChange = () => setIsFullscreen(!!document.fullscreenElement);
@@ -169,8 +187,10 @@ export default function Dashboard() {
     socket.emit("voice:setStatus", "listening");
     startListening(
       (text) => {
-        // Parse first — everything else flows from the command
-        const cmd = processCommand(text, { lastSite: lastOpenedSite });
+        // Parse first — everything else flows from the command.
+        // Use the ref (not the closure variable) so we always get the
+        // latest lastOpenedSite regardless of when the callback was registered.
+        const cmd = processCommand(text, { lastSite: lastOpenedSiteRef.current });
 
         // ── STOP LISTENING — handle immediately before anything else ──────
         if (cmd.action === "voice" && cmd.target === "idle") {
@@ -215,11 +235,14 @@ export default function Dashboard() {
         }
 
         if (cmd.action === "dashboard") {
-          if (cmd.target === "clear_logs") handleClearLogs();
+          if (cmd.target === "clear_logs")
+            handleClearLogsRef.current();
           else if (cmd.target === "toggle_sim")
-            handleToggleSim(!(settingsRef.current?.biosignalSimEnabled ?? true));
+            handleToggleSimRef.current(!(settingsRef.current?.biosignalSimEnabled ?? true));
           else if (cmd.target === "toggle_voice")
-            handleToggleVoice(!(settingsRef.current?.voiceEnabled ?? true));
+            handleToggleVoiceRef.current(!(settingsRef.current?.voiceEnabled ?? true));
+          else if (cmd.target === "show_settings")
+            settingsPanelRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
         }
 
         // ── React state updates (after synchronous DOM work) ──────────────
@@ -302,24 +325,28 @@ export default function Dashboard() {
   };
 
   const handleToggleVoice = (checked: boolean) => {
-    if (settings) {
-      updateSettings.mutate({ data: { voiceEnabled: checked } }, {
-        onSuccess: () => {
-          queryClient.invalidateQueries({ queryKey: ["/api/settings"] });
-        }
-      });
-    }
+    updateSettings.mutate({ data: { voiceEnabled: checked } }, {
+      onSuccess: () => {
+        queryClient.invalidateQueries({ queryKey: getGetSettingsQueryKey() });
+      }
+    });
   };
 
   const handleToggleSim = (checked: boolean) => {
-    if (settings) {
-      updateSettings.mutate({ data: { biosignalSimEnabled: checked } }, {
-        onSuccess: () => {
-          queryClient.invalidateQueries({ queryKey: ["/api/settings"] });
-        }
-      });
-    }
+    updateSettings.mutate({ data: { biosignalSimEnabled: checked } }, {
+      onSuccess: () => {
+        queryClient.invalidateQueries({ queryKey: getGetSettingsQueryKey() });
+      }
+    });
   };
+
+  // Keep handler refs pointing to latest versions — useEffect runs after every
+  // render, so the refs always hold the current closure (with latest settings).
+  useEffect(() => {
+    handleClearLogsRef.current = handleClearLogs;
+    handleToggleSimRef.current = handleToggleSim;
+    handleToggleVoiceRef.current = handleToggleVoice;
+  });
 
   const getLogIcon = (level: string) => {
     switch (level) {
@@ -758,7 +785,8 @@ export default function Dashboard() {
         </div>
       </details>
 
-      {/* Settings Panel */}
+      {/* Settings Panel — settingsPanelRef enables "show settings" voice command to scroll here */}
+      <div ref={settingsPanelRef} />
       <Card className="border-border bg-card shadow-lg" data-testid="panel-settings">
         <CardHeader className="pb-3 border-b border-border/50">
           <CardTitle className="text-sm font-semibold uppercase flex items-center gap-2 text-muted-foreground tracking-wider">

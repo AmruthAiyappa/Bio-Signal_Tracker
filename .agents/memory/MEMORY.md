@@ -1,0 +1,3 @@
+- [Voice callback stale closures](voice-stale-closures.md) — SR onresult captures one render's closure; always use refs for state/handlers accessed inside it
+- [Rule ordering in commandProcessor](rule-ordering.md) — specific patterns MUST precede generic ones; play-on-platform must beat generic /\bplay\b/
+- [window.open user activation](url-open-activation.md) — must call window.open() synchronously as first action in SR callback; any setState/emit before it can revoke user activation
