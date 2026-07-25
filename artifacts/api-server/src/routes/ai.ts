@@ -180,6 +180,19 @@ function parseCommand(raw: string): CommandMapping {
   if (/\bfull\s*screen\b|\bfullscreen\b|\bmaximize\b/.test(t))
     return { action: "fullscreen", target: "toggle", response: "Toggling fullscreen." };
 
+  // Play on platform — MUST be before the generic /\bplay\b/ check below,
+  // otherwise "play X on spotify" matches the generic play rule first.
+  const playMatch = t.match(/\bplay\s+(.+?)\s+on\s+(spotify|youtube)\b/) ??
+    t.match(/\bplay\s+(.+?)\s+(?:song|music|video)\b/);
+  if (playMatch) {
+    const q = playMatch[1].trim();
+    const platform = playMatch[2] ?? "youtube";
+    const tmpl = SITE_SEARCH_MAP[platform];
+    const url = tmpl ? tmpl.replace("{q}", encodeURIComponent(q)) : `https://youtube.com/search?q=${encodeURIComponent(q)}`;
+    const pName = platform.charAt(0).toUpperCase() + platform.slice(1);
+    return { action: "open", target: url, response: `Playing "${q}" on ${pName}.` };
+  }
+
   // Media
   if (/\bvolume\s+up\b|\blouder\b|\bincrease\s+volume\b|\bturn\s+(?:it\s+)?up\b/.test(t))
     return { action: "media", target: "volume_up", response: "Increasing volume." };
@@ -266,18 +279,6 @@ function parseCommand(raw: string): CommandMapping {
   if (weatherMatch) {
     const place = weatherMatch[1].trim();
     return { action: "open", target: `https://google.com/search?q=weather+${encodeURIComponent(place)}`, response: `Checking weather in "${place}".` };
-  }
-
-  // Play on platform
-  const playMatch = t.match(/\bplay\s+(.+?)\s+on\s+(spotify|youtube)\b/) ??
-    t.match(/\bplay\s+(.+?)\s+(?:song|music|video)\b/);
-  if (playMatch) {
-    const q = playMatch[1].trim();
-    const platform = playMatch[2] ?? "youtube";
-    const tmpl = SITE_SEARCH_MAP[platform];
-    const url = tmpl ? tmpl.replace("{q}", encodeURIComponent(q)) : `https://youtube.com/search?q=${encodeURIComponent(q)}`;
-    const pName = platform.charAt(0).toUpperCase() + platform.slice(1);
-    return { action: "open", target: url, response: `Playing "${q}" on ${pName}.` };
   }
 
   // Named sites

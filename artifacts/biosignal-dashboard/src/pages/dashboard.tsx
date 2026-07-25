@@ -105,6 +105,12 @@ export default function Dashboard() {
   // DOM ref for the settings section — scrolled to when "show settings" fires.
   const settingsPanelRef = useRef<HTMLDivElement>(null);
 
+  // Persistent reference to the "voice browser" window opened by voice URL commands.
+  // Once established (via any user tap), we navigate it via location.href which
+  // NEVER requires user activation and is NEVER blocked by popup blockers.
+  // window.open() is only called when this window doesn't exist yet.
+  const voiceBrowserRef = useRef<Window | null>(null);
+
   // Handler refs — each points to the latest version of each handler so voice
   // commands that fire after re-renders don't call stale closures.
   const handleClearLogsRef = useRef<() => void>(() => {});
@@ -202,22 +208,44 @@ export default function Dashboard() {
           return;
         }
 
-        // ── URL OPENING — MUST happen synchronously as the very first action
-        // The speech-recognition onresult callback carries user activation (trusted
-        // event). window.open() is allowed here — but ONLY if called before any
-        // async I/O or React state updates, which would yield the JS call stack and
-        // cause browsers to revoke the activation. Calling it first guarantees it.
-        // Returns null when blocked (sandboxed iframe / popup blocker) → fall back
-        // to the launch card which requires one tap.
+        // ── URL OPENING: voice browser pattern ───────────────────────────
+        // We maintain a persistent voice-browser window reference.
+        //
+        // Path A (fast path — after first open): the window is already open.
+        //   We navigate it via location.href. This requires ZERO user activation
+        //   and is NEVER blocked by popup blockers. This is permanent once
+        //   established and works for every subsequent voice URL command.
+        //
+        // Path B (first time or window was closed): try window.open().
+        //   This needs user activation (recent click). Calling it here —
+        //   before any setState or socket.emit — gives it the best chance.
+        //   On success: store the window ref so Path A applies from now on.
+        //   On failure (popup blocked): show the launch card. The user taps
+        //   it once; the onClick stores the window ref and Path A takes over.
         let urlBlocked = false;
         if (cmd.action === "open" || (cmd.action === "tab" && cmd.target === "new")) {
           const urlToOpen = cmd.action === "open" ? cmd.target : "about:blank";
-          const win = window.open(urlToOpen, "_blank");
-          if (!win) {
-            urlBlocked = true;
+
+          if (voiceBrowserRef.current && !voiceBrowserRef.current.closed) {
+            // Path A — navigate the existing window. Always succeeds.
+            try {
+              voiceBrowserRef.current.location.href = urlToOpen;
+            } catch {
+              // Unexpected failure (shouldn't happen for opener→child navigation)
+              // Reset the ref and fall through to show the launch card.
+              voiceBrowserRef.current = null;
+              urlBlocked = true;
+            }
           } else {
-            win.opener = null;
+            // Path B — no window yet, try to open one.
+            const win = window.open(urlToOpen, "_blank");
+            if (win) {
+              voiceBrowserRef.current = win; // Establish voice browser for future commands
+            } else {
+              urlBlocked = true; // Blocked → show launch card for one-time tap
+            }
           }
+
           if (cmd.action === "open" && cmd.siteName) setLastOpenedSite(cmd.siteName);
         }
 
@@ -664,16 +692,20 @@ export default function Dashboard() {
                           <p className="text-[10px] text-muted-foreground truncate">{lastOpenUrl.url}</p>
                         </div>
                         <div className="px-3 pb-3 pt-1">
-                          <a
-                            href={lastOpenUrl.url}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            onClick={() => setLastOpenUrl(null)}
+                          <button
+                            onClick={() => {
+                              // This click IS a user activation — window.open() always
+                              // succeeds here. Store the reference so all future voice
+                              // URL commands use Path A (location.href) permanently.
+                              const win = window.open(lastOpenUrl!.url, "_blank");
+                              if (win) voiceBrowserRef.current = win;
+                              setLastOpenUrl(null);
+                            }}
                             className="flex items-center justify-center gap-2 w-full bg-primary text-primary-foreground rounded-md py-2.5 font-bold text-sm tracking-wide hover:bg-primary/90 active:scale-[0.98] transition-all"
                           >
                             <ExternalLink className="h-4 w-4" />
                             TAP TO OPEN
-                          </a>
+                          </button>
                         </div>
                       </motion.div>
                     )}
