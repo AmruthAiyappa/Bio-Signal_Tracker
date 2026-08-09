@@ -232,6 +232,8 @@ function parseCommand(raw: string): CommandMapping {
     return { action: "info", target: "population", response: "India's population is approximately 1.44 billion people." };
 
   // Dashboard actions
+  if (/\b(?:export|download|save|backup)\s+(?:the\s+)?(?:logs?|telemetry|activity)\b|\bexport\s+logs?\b/.test(t))
+    return { action: "dashboard", target: "export_logs", response: "Exporting telemetry logs to file, Sir." };
   if (/\bclear\s+logs?\b|\breset\s+logs?\b|\bwipe\s+logs?\b/.test(t))
     return { action: "dashboard", target: "clear_logs", response: "Clearing activity logs." };
   if (/\bshow\s+settings?\b|\bopen\s+settings?\b/.test(t))
@@ -240,6 +242,16 @@ function parseCommand(raw: string): CommandMapping {
     return { action: "dashboard", target: "toggle_sim", response: "Toggling biosignal simulation." };
   if (/\btoggle\s+voice\b|\benable\s+voice\b|\bdisable\s+voice\b/.test(t))
     return { action: "dashboard", target: "toggle_voice", response: "Toggling voice system." };
+
+  // System controls (Volume, Screenshot, Hardware)
+  if (/\b(?:take|capture|grab)\s+(?:a\s+)?(?:screen\s*shot|screen|display)\b|\bscreen\s*shot\b/.test(t))
+    return { action: "system", target: "screenshot", response: "Capturing screenshot right away, Sir." };
+  if (/\b(?:increase|raise|turn\s+up|boost|up)\s+(?:the\s+)?volume\b|\bvolume\s+up\b|\blouder\b/.test(t))
+    return { action: "system", target: "volume_up", response: "Yes, Sir. Raising the volume." };
+  if (/\b(?:decrease|lower|turn\s+down|reduce|down)\s+(?:the\s+)?volume\b|\bvolume\s+down\b|\bquieter\b/.test(t))
+    return { action: "system", target: "volume_down", response: "Understood, Sir. Lowering the volume." };
+  if (/\bmute\b|\bunmute\b|\btoggle\s+mute\b|\bsilence\b/.test(t))
+    return { action: "system", target: "mute", response: "Toggling system mute state, Sir." };
 
   // Search in specific site: "search for X in youtube"
   const siteSearchMatch = t.match(/\bsearch\s+(?:for\s+)?(.+?)\s+(?:in|on)\s+(\w+)\b/) ??
@@ -261,7 +273,7 @@ function parseCommand(raw: string): CommandMapping {
     t.match(/\bgoogle\s+(?:for\s+)?(.+)/);
   if (searchMatch) {
     const q = searchMatch[1].trim();
-    return { action: "open", target: `https://google.com/search?q=${encodeURIComponent(q)}`, response: `Searching for "${q}".` };
+    return { action: "open", target: `https://duckduckgo.com/html/?q=${encodeURIComponent(q)}`, response: `Searching for "${q}".` };
   }
 
   // Navigate to / directions
@@ -270,7 +282,7 @@ function parseCommand(raw: string): CommandMapping {
     t.match(/\bshow\s+me\s+(.+)\s+on\s+(?:the\s+)?map\b/);
   if (navMatch) {
     const place = navMatch[1].trim();
-    return { action: "open", target: `https://maps.google.com/maps?q=${encodeURIComponent(place)}`, response: `Opening directions to "${place}".` };
+    return { action: "open", target: `https://maps.google.com/maps?output=embed&q=${encodeURIComponent(place)}`, response: `Opening directions to "${place}".` };
   }
 
   // Weather
@@ -278,7 +290,7 @@ function parseCommand(raw: string): CommandMapping {
     t.match(/\bwhat(?:'s| is)\s+the\s+weather\s+(?:in|at)\s+(.+)/);
   if (weatherMatch) {
     const place = weatherMatch[1].trim();
-    return { action: "open", target: `https://google.com/search?q=weather+${encodeURIComponent(place)}`, response: `Checking weather in "${place}".` };
+    return { action: "open", target: `https://duckduckgo.com/html/?q=weather+${encodeURIComponent(place)}`, response: `Checking weather in "${place}".` };
   }
 
   // Named sites
@@ -300,42 +312,55 @@ function parseCommand(raw: string): CommandMapping {
 }
 
 // ---------------------------------------------------------------------------
-// OpenAI system prompt for natural-language fallback
+// OpenAI / LLM fallback
 // ---------------------------------------------------------------------------
 const OPENAI_SYSTEM_PROMPT = `You are a precise voice command parser for a biosignal-driven Human-Computer Interface system.
 Parse the user's spoken command and return ONLY a valid JSON object — no markdown, no explanation, no code fences.
 
 Required JSON fields:
-- "action": one of "navigate"|"tab"|"scroll"|"selectAll"|"copy"|"paste"|"click"|"zoom"|"fullscreen"|"media"|"open"|"info"|"dashboard"|"voice"|"unknown"
-- "target": the specific target (examples below)
+- "action": one of "navigate"|"tab"|"scroll"|"selectAll"|"copy"|"paste"|"click"|"zoom"|"fullscreen"|"media"|"open"|"info"|"dashboard"|"voice"|"system"|"unknown"
+- "target": the specific target
 - "response": a short natural-language confirmation sentence
-
-Action/target pairs:
-- navigate: "back" | "forward" | "refresh"
-- tab: "new" | "close"
-- scroll: "up" | "down" | "top" | "bottom"
-- zoom: "in" | "out" | "reset"
-- fullscreen: "toggle"
-- media: "play" | "pause" | "mute" | "unmute" | "volume_up" | "volume_down"
-- open: full URL (e.g. "https://netflix.com", "https://google.com/search?q=cats")
-- info: topic string; put the answer in "response"
-- dashboard: "clear_logs" | "show_settings" | "toggle_sim" | "toggle_voice"
-- voice: "idle" (stop listening / go idle)
-- unknown: raw command text
-
-Rules:
-1. Map any website mention to its URL: "take me to netflix" → open https://netflix.com
-2. Any search request → open with a search URL: Google, YouTube, Amazon, etc. as appropriate
-3. "stop", "stop listening", "go idle" → voice/idle
-4. Factual questions → info action, answer in response field
-5. If genuinely unclear → unknown
 
 Return ONLY the JSON object.`;
 
 async function llmFallback(raw: string): Promise<CommandMapping> {
+  const geminiApiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY;
+  if (geminiApiKey) {
+    try {
+      const gRes = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=${geminiApiKey}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          contents: [{
+            parts: [{ text: `${OPENAI_SYSTEM_PROMPT}\n\nCommand: "${raw}"` }]
+          }],
+          generationConfig: { responseMimeType: "application/json" }
+        })
+      });
+      const gData = (await gRes.json()) as any;
+      const parsedText = gData?.candidates?.[0]?.content?.parts?.[0]?.text?.trim() ?? "";
+      if (parsedText) {
+        const parsed = JSON.parse(parsedText);
+        return {
+          action: parsed.action || "unknown",
+          target: parsed.target || raw,
+          response: parsed.response || `Executing ${raw}.`
+        };
+      }
+    } catch {}
+  }
+
+  if (!openai) {
+    return {
+      action: "unknown",
+      target: raw,
+      response: `I could not match a direct action for "${raw}", Sir. You can say 'open youtube', 'search for [query]', 'export logs', 'volume up', 'take screenshot', or 'show numbers'.`
+    };
+  }
   try {
     const completion = await openai.chat.completions.create({
-      model: "gpt-5-mini",
+      model: "gpt-4o-mini",
       max_completion_tokens: 256,
       messages: [
         { role: "system", content: OPENAI_SYSTEM_PROMPT },

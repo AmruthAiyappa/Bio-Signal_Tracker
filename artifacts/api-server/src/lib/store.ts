@@ -76,6 +76,7 @@ export const settings: Settings = {
 export async function initLogsFromDB(): Promise<void> {
   if (logsSeeded) return;
   logsSeeded = true;
+  if (!db) return;
   try {
     const rows = await db
       .select()
@@ -83,7 +84,7 @@ export async function initLogsFromDB(): Promise<void> {
       .orderBy(desc(activityLogsTable.createdAt))
       .limit(MAX_LOGS);
     if (rows.length === 0) return;
-    const dbLogs: LogEntry[] = rows.reverse().map((r) => ({
+    const dbLogs: LogEntry[] = rows.reverse().map((r: any) => ({
       id: String(r.id),
       timestamp: r.createdAt.toISOString(),
       level: (r.level as LogLevel) ?? "info",
@@ -99,6 +100,7 @@ export async function initLogsFromDB(): Promise<void> {
 
 /** Persist a log entry to the DB (fire-and-forget). */
 function persistLog(entry: LogEntry): void {
+  if (!db) return;
   db.insert(activityLogsTable)
     .values({
       level: entry.level,
@@ -142,7 +144,9 @@ export function clearLogs(): number {
   const count = logs.length;
   logs = [...seedLogs];
   // Clear DB too (fire-and-forget)
-  db.delete(activityLogsTable).catch(() => null);
+  if (db) {
+    db.delete(activityLogsTable).catch(() => null);
+  }
   return count;
 }
 

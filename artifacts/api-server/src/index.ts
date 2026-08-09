@@ -3,16 +3,20 @@ import app from "./app.js";
 import { logger } from "./lib/logger.js";
 import { initSocketIO } from "./lib/socketio.js";
 
+process.env.NODE_ENV = process.env.NODE_ENV || "development";
+
 const rawPort = process.env["PORT"];
+let port = 5000;
 
-if (!rawPort) {
-  throw new Error("PORT environment variable is required but was not provided.");
-}
-
-const port = Number(rawPort);
-
-if (Number.isNaN(port) || port <= 0) {
-  throw new Error(`Invalid PORT value: "${rawPort}"`);
+if (rawPort) {
+  const parsed = Number(rawPort);
+  if (!Number.isNaN(parsed) && parsed > 0) {
+    port = parsed;
+  } else {
+    logger.warn(`Invalid PORT value "${rawPort}". Falling back to default port 5000.`);
+  }
+} else {
+  logger.info("PORT environment variable not provided. Using default port 5000.");
 }
 
 const httpServer = createServer(app);
