@@ -44,7 +44,7 @@ export function getSafeIframeWin(iframe?: HTMLIFrameElement | null): Window {
 // Sites we know how to open
 const SITE_MAP: Record<string, string> = {
   youtube: "internal:youtube",
-  google: "https://duckduckgo.com/html/",
+  google: "https://www.google.com/webhp?igu=1",
   github: "https://github.com",
   gmail: "https://mail.google.com",
   wikipedia: "https://wikipedia.org",
@@ -55,7 +55,7 @@ const SITE_MAP: Record<string, string> = {
   twitter: "https://twitter.com",
   instagram: "https://instagram.com",
   linkedin: "https://linkedin.com",
-  maps: "https://maps.google.com/maps?output=embed",
+  maps: "https://maps.google.com/maps?q=nearest+places&t=&z=14&ie=UTF8&iwloc=&output=embed",
   drive: "https://drive.google.com",
   docs: "https://docs.google.com",
   translate: "https://translate.google.com",
@@ -84,7 +84,7 @@ const SITE_MAP: Record<string, string> = {
 const SITE_SEARCH_MAP: Record<string, string> = {
   youtube: "internal:youtube?q={q}",
   spotify: "internal:spotify?q={q}",
-  google: "https://duckduckgo.com/html/?q={q}",
+  google: "internal:google?q={q}",
   amazon: "https://amazon.com/s?k={q}",
   flipkart: "https://flipkart.com/search?q={q}",
   reddit: "https://reddit.com/search/?q={q}",
@@ -94,7 +94,7 @@ const SITE_SEARCH_MAP: Record<string, string> = {
   linkedin: "https://linkedin.com/search/results/all/?keywords={q}",
   stackoverflow: "https://stackoverflow.com/search?q={q}",
   wikipedia: "https://en.wikipedia.org/wiki/Special:Search?search={q}",
-  maps: "https://maps.google.com/maps?output=embed&q={q}",
+  maps: "https://maps.google.com/maps?q={q}&t=&z=14&ie=UTF8&iwloc=&output=embed",
   news: "https://news.google.com/search?q={q}",
 };
 
@@ -111,6 +111,12 @@ function buildSearchUrl(query: string, site: string | null | undefined): { url: 
       siteName: "Spotify",
     };
   }
+  if (site === "google" || !site) {
+    return {
+      url: `internal:google?q=${encodeURIComponent(query)}`,
+      siteName: "Google",
+    };
+  }
   if (site && SITE_SEARCH_MAP[site]) {
     return {
       url: SITE_SEARCH_MAP[site].replace("{q}", encodeURIComponent(query)),
@@ -118,8 +124,8 @@ function buildSearchUrl(query: string, site: string | null | undefined): { url: 
     };
   }
   return {
-    url: `https://duckduckgo.com/html/?q=${encodeURIComponent(query)}`,
-    siteName: "Web Search",
+    url: `internal:google?q=${encodeURIComponent(query)}`,
+    siteName: "Google",
   };
 }
 
@@ -422,48 +428,70 @@ const RULES: CommandRule[] = [
 
   // ── Navigation ──────────────────────────────────────────────────────────
   {
-    patterns: [/\bgo\s+back\b/, /\bback\b/, /\bprevious\s+page\b/],
+    patterns: [
+      /\bgo\s+back\b/,
+      /\bback\b/,
+      /\bprevious\s+(?:page|tab)\b/,
+      /\bback\s+page\b/,
+    ],
     handler: () => ({
       action: "navigate",
       target: "back",
       label: "Go Back",
-      response: "Navigating back.",
+      response: "Navigating back, Sir.",
     }),
   },
   {
-    patterns: [/\bgo\s+forward\b/, /\bforward\b/, /\bnext\s+page\b/],
+    patterns: [
+      /\bgo\s+forward\b/,
+      /\bforward\b/,
+      /\bnext\s+(?:page|tab)\b/,
+      /\bforward\s+page\b/,
+    ],
     handler: () => ({
       action: "navigate",
       target: "forward",
       label: "Go Forward",
-      response: "Navigating forward.",
+      response: "Navigating forward, Sir.",
     }),
   },
   {
-    patterns: [/\brefresh\b/, /\breload\b/, /\brefresh\s+page\b/],
+    patterns: [
+      /\brefresh\s+(?:tab|page)?\b/,
+      /\breload\s+(?:tab|page)?\b/,
+      /\brefresh\b/,
+      /\breload\b/,
+    ],
     handler: () => ({
       action: "navigate",
       target: "refresh",
       label: "Refresh Page",
-      response: "Refreshing the page.",
+      response: "Refreshing the active page, Sir.",
     }),
   },
   {
-    patterns: [/\bnew\s+tab\b/, /\bopen\s+new\s+tab\b/],
+    patterns: [
+      /\bnew\s+tab\b/,
+      /\bopen\s+(?:new\s+)?tab\b/,
+      /\bcreate\s+tab\b/,
+    ],
     handler: () => ({
       action: "tab",
       target: "new",
       label: "New Tab",
-      response: "Opening a new tab.",
+      response: "Opening a new browsing tab, Sir.",
     }),
   },
   {
-    patterns: [/\bclose\s+tab\b/],
+    patterns: [
+      /\bclose\s+(?:tab|window)\b/,
+      /\bexit\s+tab\b/,
+    ],
     handler: () => ({
       action: "tab",
       target: "close",
       label: "Close Tab",
-      response: "Closing the current tab.",
+      response: "Closing the current tab, Sir.",
     }),
   },
 
@@ -875,7 +903,7 @@ const RULES: CommandRule[] = [
     },
   },
 
-  // ── Generic search (uses lastSite context if available) ──────────────────
+  // ── Generic search: defaults directly to Google Search ──────────────────
   {
     patterns: [
       /\bsearch\s+(?:for\s+)?(.+)/,
@@ -883,24 +911,20 @@ const RULES: CommandRule[] = [
       /\bfind\s+(?:me\s+)?(.+)/,
       /\bgoogle\s+(?:for\s+)?(.+)/,
     ],
-    handler: (lower, ctx) => {
+    handler: (lower) => {
       const m =
         lower.match(/\bsearch\s+(?:for\s+)?(.+)/) ??
         lower.match(/\blook\s+(?:up|for)\s+(.+)/) ??
         lower.match(/\bfind\s+(?:me\s+)?(.+)/) ??
         lower.match(/\bgoogle\s+(?:for\s+)?(.+)/);
       const query = m?.[1]?.trim() ?? lower;
-      const effectiveSite = ctx.lastSite ?? null;
-      const { url, siteName } = buildSearchUrl(query, effectiveSite);
-      const contextNote = effectiveSite && effectiveSite !== "google"
-        ? ` (in ${siteName} — your current context)`
-        : "";
+      const { url, siteName } = buildSearchUrl(query, "google");
       return {
         action: "open",
         target: url,
-        siteName: effectiveSite ?? undefined,
-        label: `Search${contextNote}: ${query}`,
-        response: `Searching ${siteName} for "${query}".`,
+        siteName: "google",
+        label: `Google Search: ${query}`,
+        response: `Searching Google for "${query}", Sir.`,
       };
     },
   },
@@ -922,9 +946,9 @@ const RULES: CommandRule[] = [
       const place = m?.[1]?.trim() ?? lower;
       return {
         action: "open",
-        target: `https://maps.google.com/maps?q=${encodeURIComponent(place)}`,
+        target: `https://maps.google.com/maps?q=${encodeURIComponent(place)}&t=&z=14&ie=UTF8&iwloc=&output=embed`,
         label: `Navigate to ${place}`,
-        response: `Opening directions to "${place}".`,
+        response: `Opening directions to "${place}", Sir.`,
       };
     },
   },
@@ -991,10 +1015,50 @@ const RULES: CommandRule[] = [
 // ---------------------------------------------------------------------------
 // Public API
 // ---------------------------------------------------------------------------
-export function processCommand(transcript: string, context: CommandContext = {}): CommandResult {
-  const lower = transcript.toLowerCase().trim();
+export function processCommand(rawTranscript: string, context: CommandContext = {}): CommandResult {
+  const transcript = rawTranscript.toLowerCase().replace(/[.,/#!$%^&*;:{}=\-_`~()?]/g, " ").replace(/\s+/g, " ").trim();
+  const lower = transcript;
+  const words = lower.split(" ").filter(Boolean);
 
-  // 1. Strict regex rule matching
+  if (words.length === 0) {
+    return {
+      action: "unknown",
+      target: "",
+      label: "Empty Command",
+      response: "Awaiting your command, Sir.",
+    };
+  }
+
+  // ── High-Priority Substring Fast-Paths ──────────────────────────────────
+  if (/\b(?:volume\s*up|louder|increase\s*volume|raise\s*volume|boost\s*volume|sound\s*up)\b/i.test(lower)) {
+    return { action: "system", target: "volume_up", label: "Volume Up", response: "Yes, Sir. Raising the volume." };
+  }
+  if (/\b(?:volume\s*down|quieter|decrease\s*volume|lower\s*volume|reduce\s*volume|sound\s*down)\b/i.test(lower)) {
+    return { action: "system", target: "volume_down", label: "Volume Down", response: "Understood. Lowering the volume." };
+  }
+  if (/\b(?:mute\s*(?:system|volume|sound)?|unmute\s*(?:system|volume|sound)?)\b/i.test(lower)) {
+    return { action: "system", target: "mute", label: "Mute", response: "Toggling system mute state, Sir." };
+  }
+  if (/\b(?:take\s*(?:a\s*)?screenshot|capture\s*screen|screenshot|snap\s*shot)\b/i.test(lower)) {
+    return { action: "system", target: "screenshot", label: "Take Screenshot", response: "Screenshot captured and saved to your Pictures folder, Sir." };
+  }
+  if (/\b(?:scroll\s*down|page\s*down|go\s*down)\b/i.test(lower)) {
+    return { action: "scroll", target: "down", label: "Scroll Down", response: "Scrolling down." };
+  }
+  if (/\b(?:scroll\s*up|page\s*up|go\s*up)\b/i.test(lower)) {
+    return { action: "scroll", target: "up", label: "Scroll Up", response: "Scrolling up." };
+  }
+  if (/\b(?:scroll\s*(?:to\s*)?top)\b/i.test(lower)) {
+    return { action: "scroll", target: "top", label: "Scroll to Top", response: "Scrolling to top of page." };
+  }
+  if (/\b(?:scroll\s*(?:to\s*)?bottom)\b/i.test(lower)) {
+    return { action: "scroll", target: "bottom", label: "Scroll to Bottom", response: "Scrolling to bottom of page." };
+  }
+  if (/\b(?:stop\s*listening|stop\s*voice|go\s*to\s*sleep|pause\s*listening)\b/i.test(lower)) {
+    return { action: "voice", target: "idle", label: "Stop Listening", response: "Voice recognition stopped. Say 'Start' or click to resume." };
+  }
+
+  // 1. Try defined regex rules in priority order
   for (const rule of RULES) {
     for (const pattern of rule.patterns) {
       if (pattern.test(lower)) {
@@ -1004,8 +1068,6 @@ export function processCommand(transcript: string, context: CommandContext = {})
   }
 
   // 2. Fuzzy Token/Keyword overlap matching (Resilience to extra words/noise)
-  const words = lower.split(/\s+/);
-
   // Stop listening / voice control
   if (words.includes("stop")) {
     if (words.includes("listening") || words.includes("voice") || words.includes("mic") || words.includes("record")) {
@@ -1321,17 +1383,48 @@ export function executeCommand(result: CommandResult, iframe?: HTMLIFrameElement
 
 /** Returns a flat list of all supported command examples for the help panel */
 export const COMMAND_EXAMPLES: string[] = [
-  "volume up / volume down / increase volume / decrease volume / mute",
-  "take screenshot / capture screen",
-  "fullscreen / maximize",
-  "go back / go forward / refresh",
-  "new tab / close tab",
-  "scroll down / scroll up / scroll to top / scroll to bottom",
-  "show numbers / click [number] / hide numbers",
+  // ── Master Volume & Hardware ──────────────────────────────────────────
+  "volume up / volume down / louder / quieter",
+  "increase volume / decrease volume / mute / unmute",
+  
+  // ── Screen Capture & Display ──────────────────────────────────────────
+  "take screenshot / capture screen / snapshot",
+  "fullscreen / maximize / default zoom / reset zoom",
+  
+  // ── Tab & Navigation Controls ─────────────────────────────────────────
+  "go back / go forward / refresh tab / reload page",
+  "new tab / close tab / open tab / exit tab",
+  
+  // ── Scrolling & Viewport ──────────────────────────────────────────────
+  "scroll down / scroll up / page down / page up",
+  "scroll to top / scroll to bottom / jump to top",
+  "zoom in / zoom out / make it bigger / make it smaller",
+  
+  // ── YouTube & Spotify Hubs ────────────────────────────────────────────
+  "open youtube / open spotify / open google / open amazon",
+  "search [query] on youtube / search youtube for [query]",
+  "search [query] on spotify / search spotify for [query]",
+  "play [song] on spotify / play [video] on youtube",
+  "play / pause / resume video / stop video",
+  
+  // ── Web Navigation & Searching ────────────────────────────────────────
+  "open wikipedia / open github / open reddit / open chatgpt",
+  "open netflix / open linkedin / open stackoverflow / open swiggy",
+  "search for [query] / google for [query] / find [query]",
+  "search [query] on amazon / search [query] on wikipedia",
+  
+  // ── Voice Accessibility & Numbers ─────────────────────────────────────
+  "show numbers / click [number] / select [number] / hide numbers",
   "type [text] / press enter / press tab / press escape",
-  "open youtube / open google / open wikipedia / open github",
-  "play [song] on youtube / search for [query]",
+  
+  // ── Windows System Apps ───────────────────────────────────────────────
+  "open notepad / open calculator / open paint / open task manager",
   "close notepad / close calculator / close paint / close task manager",
+  
+  // ── Laptop Telemetry & Diagnostics ────────────────────────────────────
   "check cpu load / check system uptime / check battery status",
-  "stop listening",
+  "check memory status / query processor load",
+  
+  // ── System Utilities & Assistant ──────────────────────────────────────
+  "what time / what date / dollar to rupees / stop listening",
 ];

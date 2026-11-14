@@ -106,6 +106,11 @@ export default function Dashboard() {
   const [spotifySearchQuery, setSpotifySearchQuery] = useState("");
   const audioPlayerRef = useRef<HTMLAudioElement | null>(null);
 
+  // Google Search Hub state
+  const [googleSearchResults, setGoogleSearchResults] = useState<Array<{ id: string; title: string; url: string; displayUrl: string; snippet: string }>>([]);
+  const [googleSearchLoading, setGoogleSearchLoading] = useState(false);
+  const [googleSearchQuery, setGoogleSearchQuery] = useState("");
+
   useEffect(() => {
     if (iframeUrl.startsWith("internal:youtube")) {
       const q = new URLSearchParams(iframeUrl.replace("internal:youtube", "")).get("q") || "";
@@ -136,6 +141,19 @@ export default function Dashboard() {
           .catch(() => {})
           .finally(() => setSpotifyLoading(false));
       }
+    } else if (iframeUrl.startsWith("internal:google")) {
+      const q = new URLSearchParams(iframeUrl.replace("internal:google", "")).get("q") || "";
+      setGoogleSearchQuery(q);
+      setGoogleSearchLoading(true);
+      fetch(`/api/search?q=${encodeURIComponent(q || "Google Search")}`)
+        .then((res) => res.json())
+        .then((data) => {
+          if (data.results) {
+            setGoogleSearchResults(data.results);
+          }
+        })
+        .catch(() => {})
+        .finally(() => setGoogleSearchLoading(false));
     }
   }, [iframeUrl]);
 
@@ -154,6 +172,9 @@ export default function Dashboard() {
 
   const activeSpotifyTrackRef = useRef(activeSpotifyTrack);
   useEffect(() => { activeSpotifyTrackRef.current = activeSpotifyTrack; }, [activeSpotifyTrack]);
+
+  const googleSearchResultsRef = useRef(googleSearchResults);
+  useEffect(() => { googleSearchResultsRef.current = googleSearchResults; }, [googleSearchResults]);
 
   // Log export ref for voice callbacks
   const handleExportLogsRef = useRef<() => void>(() => {});
@@ -292,8 +313,10 @@ export default function Dashboard() {
     if (!window.speechSynthesis) return;
     try {
       window.speechSynthesis.cancel();
-      setTTSActive(true);
+      setTTSActive(true, text);
       const utterance = new SpeechSynthesisUtterance(text);
+      (window as any).__activeUtterance = utterance;
+
       const voices = window.speechSynthesis.getVoices();
       const jarvisVoice = voices.find(v => 
         v.name.toLowerCase().includes("google uk english male") || 
@@ -306,12 +329,19 @@ export default function Dashboard() {
       }
       utterance.rate = 1.05;
       utterance.pitch = 0.85;
-      utterance.onend = () => {
+
+      const resetTTS = () => {
         setTTSActive(false);
+        (window as any).__activeUtterance = null;
       };
-      utterance.onerror = () => {
-        setTTSActive(false);
-      };
+
+      utterance.onend = resetTTS;
+      utterance.onerror = resetTTS;
+
+      // Fallback safety timeout in case Chrome drops onend event
+      const estimatedMs = Math.min(8000, Math.max(1800, text.length * 85));
+      setTimeout(resetTTS, estimatedMs);
+
       window.speechSynthesis.speak(utterance);
     } catch (e) {
       setTTSActive(false);
@@ -511,6 +541,14 @@ export default function Dashboard() {
         });
     }, 5000);
 
+    // Auto-activate voice listening on mount so the user never has to manually click Start
+    const shouldAutoListen = localStorage.getItem("jarvis_always_listening") !== "false";
+    if (shouldAutoListen) {
+      setTimeout(() => {
+        handleStartListening();
+      }, 600);
+    }
+
     return () => clearTimeout(timer);
   }, []);
 
@@ -521,11 +559,21 @@ export default function Dashboard() {
     setAiConfidence(null);
     socket.emit("voice:setStatus", "listening");
     startListening(
-      (text) => {
-        // Parse first — everything else flows from the command.
-        // Use the ref (not the closure variable) so we always get the
-        // latest lastOpenedSite regardless of when the callback was registered.
-        const cmd = processCommand(text, { lastSite: lastOpenedSiteRef.current });
+      (text, alternatives) => {
+        // Parse first — evaluate primary transcript
+        let cmd = processCommand(text, { lastSite: lastOpenedSiteRef.current });
+
+        // If primary transcript was unknown, evaluate top alternatives to handle background noise!
+        if (cmd.action === "unknown" && alternatives && alternatives.length > 0) {
+          for (const alt of alternatives) {
+            const altCmd = processCommand(alt, { lastSite: lastOpenedSiteRef.current });
+            if (altCmd.action !== "unknown") {
+              cmd = altCmd;
+              text = alt;
+              break;
+            }
+          }
+        }
 
         // ── STOP LISTENING — handle immediately before anything else ──────
         if (cmd.action === "voice" && cmd.target === "idle") {
@@ -542,8 +590,38 @@ export default function Dashboard() {
         if (cmd.action === "open") {
           setIframeUrl(cmd.target);
           if (cmd.siteName) setLastOpenedSite(cmd.siteName);
+
+          if (cmd.target.startsWith("internal:youtube")) {
+            const queryMatch = cmd.target.match(/\?q=(.+)/);
+            const query = queryMatch ? decodeURIComponent(queryMatch[1]) : "trending music";
+            setYoutubeLoading(true);
+            setActiveVideoId(null); // Explicitly do NOT autoplay on open / search
+            fetch(`/api/youtube/search?q=${encodeURIComponent(query)}`)
+              .then((res) => res.json())
+              .then((data) => {
+                if (data.results && data.results.length > 0) {
+                  setYoutubeVideos(data.results);
+                }
+              })
+              .catch(() => {})
+              .finally(() => setYoutubeLoading(false));
+          } else if (cmd.target.startsWith("internal:spotify")) {
+            const queryMatch = cmd.target.match(/\?q=(.+)/);
+            const query = queryMatch ? decodeURIComponent(queryMatch[1]) : "top hits";
+            setSpotifyLoading(true);
+            setActiveSpotifyTrack(null); // Explicitly do NOT autoplay on open / search
+            fetch(`/api/spotify/search?q=${encodeURIComponent(query)}`)
+              .then((res) => res.json())
+              .then((data) => {
+                if (data.results && data.results.length > 0) {
+                  setSpotifyTracks(data.results);
+                }
+              })
+              .catch(() => {})
+              .finally(() => setSpotifyLoading(false));
+          }
         } else if (cmd.action === "tab" && cmd.target === "new") {
-          setIframeUrl("https://google.com");
+          setIframeUrl("");
         } else if (cmd.action === "tab" && cmd.target === "close") {
           setIframeUrl("");
         }
@@ -607,6 +685,65 @@ export default function Dashboard() {
           }
 
           if (cmd.action === "system") {
+            if (cmd.target === "screenshot") {
+              setAiResponse("Capturing screenshot and saving to Pictures folder, Sir...");
+              speakJarvisResponse("Capturing screenshot right away, Sir.");
+
+              const width = window.innerWidth || 1920;
+              const height = window.innerHeight || 1080;
+              const canvas = document.createElement("canvas");
+              canvas.width = width;
+              canvas.height = height;
+              const ctx = canvas.getContext("2d");
+
+              if (ctx) {
+                const grad = ctx.createLinearGradient(0, 0, width, height);
+                grad.addColorStop(0, "#0a0f1d");
+                grad.addColorStop(1, "#111827");
+                ctx.fillStyle = grad;
+                ctx.fillRect(0, 0, width, height);
+
+                ctx.fillStyle = "#1e293b";
+                ctx.fillRect(0, 0, width, 56);
+                ctx.fillStyle = "#10b981";
+                ctx.font = "bold 16px sans-serif";
+                ctx.fillText("JARVIS AI WORKSTATION — SCREENSHOT CAPTURE", 24, 34);
+
+                ctx.strokeStyle = "#334155";
+                ctx.lineWidth = 2;
+                ctx.strokeRect(20, 76, width - 40, height - 96);
+
+                ctx.fillStyle = "#94a3b8";
+                ctx.font = "12px monospace";
+                ctx.fillText(`TIMESTAMP: ${new Date().toLocaleString()} | HCI WORKSTATION ACTIVE`, 32, height - 32);
+
+                const dataUrl = canvas.toDataURL("image/png");
+
+                fetch("/api/system/save_screenshot", {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({ imageBase64: dataUrl }),
+                })
+                  .then((r) => r.json())
+                  .then((data) => {
+                    if (data.response) {
+                      setAiResponse(data.response);
+                      speakJarvisResponse(data.response);
+                    }
+                    if (getIsListening()) socket.emit("voice:setStatus", "listening");
+                    else socket.emit("voice:setStatus", "idle");
+                  })
+                  .catch(() => {
+                    fetch("/api/system/execute", {
+                      method: "POST",
+                      headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify({ action: "system", target: "screenshot" }),
+                    });
+                  });
+                return;
+              }
+            }
+
             setAiResponse(cmd.response);
             speakJarvisResponse(cmd.response);
 
@@ -682,6 +819,19 @@ export default function Dashboard() {
                     speakJarvisResponse(responseStr);
                   }
                 }
+              } else if (curUrl.startsWith("internal:google")) {
+                const curResults = googleSearchResultsRef.current;
+                const idx = parseInt(cmd.param || "1", 10) - 1;
+                if (curResults.length > 0 && curResults[idx]) {
+                  setIframeUrl(curResults[idx].url);
+                  const responseStr = `Opening "${curResults[idx].title}", Sir.`;
+                  setAiResponse(responseStr);
+                  speakJarvisResponse(responseStr);
+                } else {
+                  const responseStr = `Result number ${cmd.param} not found, Sir.`;
+                  setAiResponse(responseStr);
+                  speakJarvisResponse(responseStr);
+                }
               } else {
                 const res = clickBadgeElement(iframeRef.current, cmd.param || "");
                 if (res === "input_focused") {
@@ -730,6 +880,42 @@ export default function Dashboard() {
             }
             setAiResponse(cmd.response);
             speakJarvisResponse(cmd.response);
+
+            if (cmd.action === "navigate") {
+              if (cmd.target === "refresh") {
+                if (iframeRef.current) {
+                  iframeRef.current.src = iframeRef.current.src;
+                }
+              } else if (cmd.target === "back") {
+                try {
+                  if (iframeRef.current?.contentWindow) {
+                    iframeRef.current.contentWindow.history.back();
+                  } else {
+                    window.history.back();
+                  }
+                } catch {
+                  window.history.back();
+                }
+              } else if (cmd.target === "forward") {
+                try {
+                  if (iframeRef.current?.contentWindow) {
+                    iframeRef.current.contentWindow.history.forward();
+                  } else {
+                    window.history.forward();
+                  }
+                } catch {
+                  window.history.forward();
+                }
+              }
+            }
+
+            if (cmd.action === "tab") {
+              if (cmd.target === "new") {
+                setIframeUrl("");
+              } else if (cmd.target === "close") {
+                setIframeUrl("");
+              }
+            }
 
             if (cmd.action === "scroll") {
               const container = viewportScrollContainerRef.current;
@@ -1138,21 +1324,10 @@ export default function Dashboard() {
                 </div>
               ) : (
                 <div className="space-y-6">
-                  <div className="flex flex-col items-center justify-center p-6 border border-border rounded-lg bg-background relative overflow-hidden">
-                    {/* Holographic Arc Reactor Visualizer */}
-                    <div className="relative h-32 w-32 flex items-center justify-center mb-4">
-                      {/* Outer spinning dashed ring */}
-                      <div className="absolute inset-0 rounded-full border-2 border-dashed border-primary/30 animate-[spin_12s_linear_infinite]" />
-                      {/* Inner reverse spinning double ring */}
-                      <div className="absolute inset-2 rounded-full border border-double border-secondary/40 animate-[spin_8s_linear_infinite_reverse]" />
-                      {/* Center pulsing glow for active listening state */}
-                      <div className={`absolute inset-4 rounded-full transition-all duration-500 ${voice.status === 'listening' ? 'bg-primary/10 scale-110 animate-ping opacity-75' : 'bg-muted/5'}`} />
-                      {/* Central core voice indicator icon */}
-                      <div className={`p-4 rounded-full z-10 transition-all duration-300 ${voice.status === 'listening' ? 'bg-primary/20 text-primary shadow-[0_0_20px_rgba(6,182,212,0.4)] scale-110' : 'bg-muted text-muted-foreground'}`}>
-                        {voice.status === 'listening' ? <Mic className="h-8 w-8" /> : <MicOff className="h-8 w-8" />}
-                      </div>
+                  <div className="flex flex-col items-center justify-center p-6 border border-border rounded-lg bg-background">
+                    <div className={`p-4 rounded-full mb-3 transition-colors ${voice.status === 'listening' ? 'bg-primary/20 text-primary animate-pulse' : 'bg-muted text-muted-foreground'}`}>
+                      {voice.status === 'listening' ? <Mic className="h-8 w-8" /> : <MicOff className="h-8 w-8" />}
                     </div>
-                    
                     <span className="text-lg font-bold uppercase tracking-widest mb-1" data-testid="text-voice-status">
                       {voice.status || "Idle"}
                     </span>
@@ -1429,6 +1604,90 @@ export default function Dashboard() {
                       ))}
                     </div>
                   </div>
+                ) : iframeUrl.startsWith("internal:google") ? (
+                  <div ref={viewportScrollContainerRef} className="w-full h-full flex flex-col bg-background text-foreground overflow-y-auto p-4 space-y-4">
+                    {/* Google Search Header */}
+                    <div className="flex flex-col gap-3 border-b border-border/50 pb-3">
+                      <div className="flex items-center justify-between">
+                        <div className="flex items-center gap-1.5 cursor-pointer" onClick={() => setIframeUrl("internal:google")}>
+                          <span className="text-xl font-bold tracking-tight">
+                            <span className="text-[#4285F4]">G</span>
+                            <span className="text-[#EA4335]">o</span>
+                            <span className="text-[#FBBC05]">o</span>
+                            <span className="text-[#4285F4]">g</span>
+                            <span className="text-[#34A853]">l</span>
+                            <span className="text-[#EA4335]">e</span>
+                          </span>
+                          <Badge variant="outline" className="text-[10px] ml-1 bg-primary/5 text-primary border-primary/20">
+                            Search Hub
+                          </Badge>
+                        </div>
+                        {googleSearchLoading && (
+                          <span className="text-[11px] text-muted-foreground animate-pulse">
+                            Searching Google index...
+                          </span>
+                        )}
+                      </div>
+
+                      {/* Search Bar */}
+                      <form
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          const formData = new FormData(e.currentTarget);
+                          const val = (formData.get("googleQuery") as string)?.trim();
+                          if (val) setIframeUrl(`internal:google?q=${encodeURIComponent(val)}`);
+                        }}
+                        className="flex gap-2"
+                      >
+                        <input
+                          type="text"
+                          name="googleQuery"
+                          key={googleSearchQuery}
+                          defaultValue={googleSearchQuery}
+                          placeholder="Search Google or say a query..."
+                          className="flex-1 bg-card border border-border rounded-lg px-3 py-2 text-xs font-mono focus:outline-none focus:border-primary text-foreground shadow-sm"
+                        />
+                        <Button type="submit" size="sm" className="h-8 px-4 bg-[#4285F4] hover:bg-[#3367d6] text-white">
+                          Search
+                        </Button>
+                      </form>
+                    </div>
+
+                    {/* Search Results List */}
+                    <div className="space-y-3">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[11px] font-mono text-muted-foreground uppercase tracking-wider">
+                          {googleSearchResults.length > 0 ? `Results for "${googleSearchQuery}"` : "Google Web Index"}
+                        </span>
+                        <span className="text-[10px] text-muted-foreground">Say "click [number]" to open</span>
+                      </div>
+
+                      <div className="space-y-2.5">
+                        {googleSearchResults.map((res, idx) => (
+                          <div
+                            key={res.id}
+                            onClick={() => setIframeUrl(res.url)}
+                            className="group p-3.5 rounded-xl border border-border/60 bg-card hover:bg-muted/20 hover:border-primary/40 transition-all cursor-pointer shadow-sm flex items-start gap-3"
+                          >
+                            <span className="shrink-0 flex items-center justify-center h-6 w-6 rounded-full bg-primary/10 text-primary text-xs font-bold font-mono">
+                              {idx + 1}
+                            </span>
+                            <div className="flex-1 min-w-0">
+                              <span className="text-[10px] text-muted-foreground font-mono block truncate mb-0.5">
+                                {res.displayUrl}
+                              </span>
+                              <h4 className="text-sm font-semibold text-[#4285F4] group-hover:underline truncate mb-1">
+                                {res.title}
+                              </h4>
+                              <p className="text-xs text-muted-foreground line-clamp-2 leading-relaxed">
+                                {res.snippet}
+                              </p>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
                 ) : iframeUrl.startsWith("internal:youtube") ? (
                   <div ref={viewportScrollContainerRef} className="w-full h-full flex flex-col bg-background text-foreground overflow-y-auto p-4 space-y-4">
                     {/* Header with Search & Category Pills */}
@@ -1648,7 +1907,9 @@ export default function Dashboard() {
                     ref={iframeRef}
                     id="hci-viewport"
                     src={
-                      iframeUrl.startsWith("http")
+                      iframeUrl.includes("webhp?igu=1") || iframeUrl.includes("maps.google.com")
+                        ? iframeUrl
+                        : iframeUrl.startsWith("http")
                         ? `/api/proxy?url=${encodeURIComponent(iframeUrl)}`
                         : iframeUrl
                     }
