@@ -1,6 +1,7 @@
 param (
     [string]$Action = "up",
-    [float]$Step = 0.08
+    [float]$Step = 0.08,
+    [float]$Level = -1
 )
 
 $code = @"
@@ -88,6 +89,20 @@ public class AudioMaster {
         vol.SetMute(!mute, ref g);
         return !mute;
     }
+
+    public static void SetMute(bool muted) {
+        IAudioEndpointVolume vol = GetEndpointVolume();
+        Guid g = Guid.Empty;
+        vol.SetMute(muted, ref g);
+    }
+
+    public static float SetLevel(float level) {
+        IAudioEndpointVolume vol = GetEndpointVolume();
+        float clamped = Math.Max(0.0f, Math.Min(1.0f, level));
+        Guid g = Guid.Empty;
+        vol.SetMasterVolumeLevelScalar(clamped, ref g);
+        return clamped;
+    }
 }
 "@
 
@@ -108,6 +123,20 @@ try {
             Write-Output "Master volume decreased to $pct%."
         }
         "mute" {
+            [AudioMaster]::SetMute($true)
+            Write-Output "Master volume is now MUTED."
+        }
+        "unmute" {
+            [AudioMaster]::SetMute($false)
+            $lvl = [math]::Round(([AudioMaster]::GetLevel()) * 100)
+            Write-Output "Master volume UNMUTED ($lvl%)."
+        }
+        "set" {
+            $newLevel = [AudioMaster]::SetLevel($Level)
+            $pct = [math]::Round($newLevel * 100)
+            Write-Output "Master volume set to $pct%."
+        }
+        "toggle_mute" {
             $muted = [AudioMaster]::ToggleMute()
             if ($muted) {
                 Write-Output "Master volume is now MUTED."

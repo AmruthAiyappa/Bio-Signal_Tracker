@@ -1,9 +1,11 @@
 import { Router, type IRouter } from "express";
 import {
   GetSettingsResponse,
+  UpdateSettingsBody,
   UpdateSettingsResponse,
 } from "@workspace/api-zod";
-import { settings } from "../lib/store.js";
+import { settings, setLogRetentionCount } from "../lib/store.js";
+import { broadcastLogsSnapshot } from "../lib/socketio.js";
 
 const router: IRouter = Router();
 
@@ -13,18 +15,24 @@ router.get("/settings", async (req, res): Promise<void> => {
 });
 
 router.patch("/settings", async (req, res): Promise<void> => {
+  const parsed = UpdateSettingsBody.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.message });
+    return;
+  }
+
   req.log.info("Updating settings");
+  const { voiceEnabled, biosignalSimEnabled, logRetentionCount } = parsed.data;
 
-  const body = req.body as Record<string, unknown>;
-
-  if (typeof body.voiceEnabled === "boolean") {
-    settings.voiceEnabled = body.voiceEnabled;
+  if (voiceEnabled !== undefined) {
+    settings.voiceEnabled = voiceEnabled;
   }
-  if (typeof body.biosignalSimEnabled === "boolean") {
-    settings.biosignalSimEnabled = body.biosignalSimEnabled;
+  if (biosignalSimEnabled !== undefined) {
+    settings.biosignalSimEnabled = biosignalSimEnabled;
   }
-  if (typeof body.logRetentionCount === "number") {
-    settings.logRetentionCount = Math.max(10, Math.min(500, body.logRetentionCount));
+  if (logRetentionCount !== undefined) {
+    setLogRetentionCount(logRetentionCount);
+    broadcastLogsSnapshot();
   }
 
   res.json(UpdateSettingsResponse.parse(settings));

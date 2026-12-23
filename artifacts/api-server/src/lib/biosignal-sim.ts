@@ -1,5 +1,5 @@
 import type { Server as SocketIOServer } from "socket.io";
-import { appendLog, settings } from "./store.js";
+import { appendLog, getLogsSummary, settings } from "./store.js";
 import { logger } from "./logger.js";
 
 export interface BiosignalFrame {
@@ -15,8 +15,18 @@ let heartRate = 72;
 let signalStrength = 0.95;
 let tickCount = 0;
 
-function nextFrame(): BiosignalFrame {
-  // Drift heart rate slowly
+function emitLog(
+  io: SocketIOServer,
+  level: "info" | "warning" | "error" | "success",
+  message: string,
+): void {
+  const entry = appendLog(level, "biosignal", message);
+  io.emit("logs:append", entry);
+  io.emit("logs:summary", getLogsSummary());
+}
+
+function nextFrame(io: SocketIOServer): BiosignalFrame {
+  // Drift heart rate slowly within realistic resting bounds
   heartRate += (Math.random() - 0.5) * 2;
   heartRate = Math.max(55, Math.min(110, Math.round(heartRate)));
 
@@ -33,15 +43,19 @@ function nextFrame(): BiosignalFrame {
   tickCount++;
 
   if (emgSpike && tickCount % 4 === 0) {
-    appendLog("warning", "biosignal", "EMG spike detected — transient artifact filtered.");
+    emitLog(io, "warning", "EMG spike detected — transient artifact filtered.");
   }
 
   if (eyeBlink && tickCount % 6 === 0) {
-    appendLog("info", "biosignal", `Eye blink event detected. HR: ${heartRate} BPM.`);
+    emitLog(io, "info", `Eye blink event detected. HR: ${heartRate} BPM.`);
   }
 
   if (signalStrength < 0.7 && tickCount % 10 === 0) {
-    appendLog("warning", "biosignal", `Signal degradation detected — strength at ${Math.round(signalStrength * 100)}%.`);
+    emitLog(
+      io,
+      "warning",
+      `Signal degradation detected — strength at ${Math.round(signalStrength * 100)}%.`,
+    );
   }
 
   return {
@@ -55,6 +69,29 @@ function nextFrame(): BiosignalFrame {
 }
 
 let intervalHandle: ReturnType<typeof setInterval> | null = null;
+
+export function triggerBiosignalEvent(
+  io: SocketIOServer,
+  event: "emg_spike" | "eye_blink",
+): BiosignalFrame {
+  const frame: BiosignalFrame = {
+    status: settings.biosignalSimEnabled ? "connected" : "waiting",
+    signalStrength: Math.round(signalStrength * 100) / 100,
+    heartRate,
+    emgSpike: event === "emg_spike",
+    eyeBlink: event === "eye_blink",
+    lastUpdated: new Date().toISOString(),
+  };
+
+  if (event === "emg_spike") {
+    emitLog(io, "success", "Manual EMG spike triggered → HCI action pulse.");
+  } else {
+    emitLog(io, "success", "Manual eye blink triggered → HCI select/confirm pulse.");
+  }
+
+  io.emit("biosignal:update", frame);
+  return frame;
+}
 
 export function startBiosignalSim(io: SocketIOServer): void {
   if (intervalHandle) return;
@@ -72,7 +109,7 @@ export function startBiosignalSim(io: SocketIOServer): void {
       return;
     }
 
-    const frame = nextFrame();
+    const frame = nextFrame(io);
     io.emit("biosignal:update", frame);
   }, 1000);
 

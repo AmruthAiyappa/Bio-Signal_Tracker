@@ -22,7 +22,8 @@ export interface Settings {
 
 export type VoiceState = "idle" | "listening" | "processing" | "error";
 
-const MAX_LOGS = 200;
+const MIN_RETENTION = 10;
+const MAX_RETENTION = 500;
 
 const seedLogs: LogEntry[] = [
   {
@@ -44,7 +45,7 @@ const seedLogs: LogEntry[] = [
     timestamp: new Date(Date.now() - 3 * 60 * 1000).toISOString(),
     level: "info",
     source: "voice",
-    message: "Voice recognition model loaded successfully.",
+    message: "Voice recognition engine ready.",
   },
   {
     id: "log-seed-4",
@@ -72,19 +73,33 @@ export const settings: Settings = {
   logRetentionCount: 100,
 };
 
-/** Load last MAX_LOGS entries from the DB into the in-memory array on startup. */
+function enforceRetention(): void {
+  const limit = Math.max(MIN_RETENTION, Math.min(MAX_RETENTION, settings.logRetentionCount));
+  if (logs.length > limit) {
+    logs = logs.slice(logs.length - limit);
+  }
+}
+
+export function setLogRetentionCount(count: number): number {
+  const clamped = Math.max(MIN_RETENTION, Math.min(MAX_RETENTION, Math.round(count)));
+  settings.logRetentionCount = clamped;
+  enforceRetention();
+  return clamped;
+}
+
+/** Load last retention-count entries from the DB into memory on startup. */
 export async function initLogsFromDB(): Promise<void> {
-  if (logsSeeded) return;
+  if (logsSeeded || !db) return;
   logsSeeded = true;
-  if (!db) return;
   try {
+    const limit = Math.max(MIN_RETENTION, Math.min(MAX_RETENTION, settings.logRetentionCount));
     const rows = await db
       .select()
       .from(activityLogsTable)
       .orderBy(desc(activityLogsTable.createdAt))
-      .limit(MAX_LOGS);
+      .limit(limit);
     if (rows.length === 0) return;
-    const dbLogs: LogEntry[] = rows.reverse().map((r: any) => ({
+    logs = rows.reverse().map((r) => ({
       id: String(r.id),
       timestamp: r.createdAt.toISOString(),
       level: (r.level as LogLevel) ?? "info",
@@ -92,13 +107,12 @@ export async function initLogsFromDB(): Promise<void> {
       message: r.message,
       ...(r.action != null ? { action: r.action } : {}),
     }));
-    logs = dbLogs;
-  } catch (err) {
-    // Non-fatal — fall back to seed logs
+  } catch {
+    // Non-fatal — keep in-memory seed logs
   }
 }
 
-/** Persist a log entry to the DB (fire-and-forget). */
+/** Persist a log entry to PostgreSQL when configured (fire-and-forget). */
 function persistLog(entry: LogEntry): void {
   if (!db) return;
   db.insert(activityLogsTable)
@@ -132,18 +146,14 @@ export function appendLog(
     ...(action != null ? { action } : {}),
   };
   logs.push(entry);
-  if (logs.length > MAX_LOGS) {
-    logs = logs.slice(logs.length - MAX_LOGS);
-  }
-  // Persist to DB asynchronously
+  enforceRetention();
   persistLog(entry);
   return entry;
 }
 
 export function clearLogs(): number {
   const count = logs.length;
-  logs = [...seedLogs];
-  // Clear DB too (fire-and-forget)
+  logs = [];
   if (db) {
     db.delete(activityLogsTable).catch(() => null);
   }
@@ -151,20 +161,18 @@ export function clearLogs(): number {
 }
 
 export function getLogsSummary() {
+  const byLevel = { info: 0, warning: 0, error: 0, success: 0 };
+  const bySource = { voice: 0, biosignal: 0, system: 0, command: 0 };
+
+  for (const log of logs) {
+    byLevel[log.level]++;
+    bySource[log.source]++;
+  }
+
   return {
     total: logs.length,
-    byLevel: {
-      info: logs.filter((l) => l.level === "info").length,
-      warning: logs.filter((l) => l.level === "warning").length,
-      error: logs.filter((l) => l.level === "error").length,
-      success: logs.filter((l) => l.level === "success").length,
-    },
-    bySource: {
-      voice: logs.filter((l) => l.source === "voice").length,
-      biosignal: logs.filter((l) => l.source === "biosignal").length,
-      system: logs.filter((l) => l.source === "system").length,
-      command: logs.filter((l) => l.source === "command").length,
-    },
+    byLevel,
+    bySource,
   };
 }
 
