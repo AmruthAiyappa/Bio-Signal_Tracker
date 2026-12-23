@@ -8,7 +8,7 @@ import {
   getVoiceState,
   setVoiceState,
 } from "./store.js";
-import { startBiosignalSim } from "./biosignal-sim.js";
+import { startBiosignalSim, triggerBiosignalEvent } from "./biosignal-sim.js";
 
 let io: SocketIOServer | null = null;
 
@@ -21,7 +21,6 @@ export function initSocketIO(httpServer: HttpServer): SocketIOServer {
   io = new SocketIOServer(httpServer, {
     cors: { origin: "*", methods: ["GET", "POST"] },
     path: "/api/socket.io",
-    // Tune transport for long-session reliability
     pingInterval: 10000,
     pingTimeout: 5000,
     connectTimeout: 10000,
@@ -40,9 +39,14 @@ export function initSocketIO(httpServer: HttpServer): SocketIOServer {
     socket.emit("logs:summary", getLogsSummary());
 
     // ── Voice state changes ──────────────────────────────────────────────
-    socket.on("voice:setStatus", (status: string) => {
+    socket.on("voice:setStatus", (status: unknown) => {
       const validStates = ["idle", "listening", "processing", "error"] as const;
-      if (!validStates.includes(status as (typeof validStates)[number])) return;
+      if (
+        typeof status !== "string" ||
+        !validStates.includes(status as (typeof validStates)[number])
+      ) {
+        return;
+      }
 
       setVoiceState(status as (typeof validStates)[number]);
 
@@ -65,20 +69,32 @@ export function initSocketIO(httpServer: HttpServer): SocketIOServer {
       io!.emit("logs:summary", getLogsSummary());
     });
 
+    // ── Manual biosignal trigger (for demo / hardware-free testing) ─────
+    socket.on("biosignal:trigger", (event: unknown) => {
+      if (event !== "emg_spike" && event !== "eye_blink") return;
+      triggerBiosignalEvent(io!, event);
+    });
+
     // ── Command execution ────────────────────────────────────────────────
-    socket.on(
-      "command:execute",
-      (data: { command: string; action: string; target: string }) => {
-        const entry = appendLog(
-          "success",
-          "command",
-          `Command executed: "${data.command}" → ${data.action}(${data.target})`,
-          data.action,
-        );
-        io!.emit("logs:append", entry);
-        io!.emit("logs:summary", getLogsSummary());
-      },
-    );
+    socket.on("command:execute", (data: unknown) => {
+      if (!data || typeof data !== "object") return;
+      const { command, action, target } = data as {
+        command?: unknown;
+        action?: unknown;
+        target?: unknown;
+      };
+      if (typeof command !== "string" || typeof action !== "string") return;
+      const safeTarget = typeof target === "string" ? target : "";
+
+      const entry = appendLog(
+        "success",
+        "command",
+        `Command executed: "${command}" → ${action}(${safeTarget})`,
+        action,
+      );
+      io!.emit("logs:append", entry);
+      io!.emit("logs:summary", getLogsSummary());
+    });
 
     socket.on("disconnect", (reason) => {
       logger.info({ socketId: socket.id, reason }, "WebSocket client disconnected");
@@ -101,7 +117,7 @@ export function broadcastLogAppend(entry: object): void {
 }
 
 /**
- * Broadcast a full logs snapshot (e.g. after clear).
+ * Broadcast a full logs snapshot (e.g. after clear or retention update).
  */
 export function broadcastLogsSnapshot(): void {
   if (!io) return;

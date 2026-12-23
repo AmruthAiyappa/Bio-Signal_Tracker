@@ -1,351 +1,126 @@
-# Biosignal Driven Human Computer Interface
+# Biosignal-Driven Human-Computer Interface (HCI)
 
-A full-stack, real-time research platform demonstrating how biological signals (EEG, EMG, eye tracking) and voice recognition can drive computer interactions — the foundation for assistive technology, neuroscience tooling, and next-generation HCI.
+A full-stack, real-time HCI control platform combining **synthetic multi-channel biosignals (EEG, EMG, ECG)**, **voice recognition + typed commands**, **spoken TTS responses**, and **safe allowlisted Windows OS control**.
+
+Runs completely locally on Windows (and Linux/macOS for web/API) with **zero required external services** — PostgreSQL and OpenAI are both optional and lazy-loaded.
+
+---
+
+## Key Features
+
+- **60fps Multi-Channel Biosignal Oscilloscope** — Live HTML5 `<canvas>` trace showing **EEG α/β** (with eye-blink artifact), **EMG** (bursts on spike), and **ECG** (P-QRS-T cardiac waveform synced to live BPM).
+- **Interactive Biosignal → HCI Triggers** — Manual **`Trigger EMG`** and **`Trigger Blink`** controls emit real Socket.IO events that drive scroll/focus pulses when **Bio-Trigger Mode** is enabled.
+- **Bidirectional Voice Assistant** — Chrome/Edge Web Speech API + typed command input (works in any browser) + **live Web Audio API microphone waveform visualizer** + **spoken Voice Reply (TTS)** toggle.
+- **Safe Local Windows Laptop Control** — Allowlisted OS automation via `artifacts/api-server/src/lib/system-control.ts` and Windows Core Audio (`artifacts/api-server/src/utils/audio.ps1`):
+  - Exact master volume (`set volume to 50`, `volume level`, explicit `mute`/`unmute`)
+  - Screen brightness (`brightness up/down`, `set brightness to 70`)
+  - App & folder launcher (`open calculator`, `open notepad`, `open vs code`, `open downloads`, etc.)
+  - Dictation & shortcuts (`type hello world`, `press enter`, `undo`, `redo`, `save file`, `switch window`, `show desktop`)
+  - Screen capture & power (`take screenshot`, `lock screen`, `sleep laptop`, 60s safety-delayed `shutdown`/`restart`, `cancel shutdown`)
+  - Live hardware readouts (`battery status`, `cpu usage`, `ram usage`, `disk space`)
+- **Unified `@workspace/command-engine`** — Single source of truth for normalization, phonetic corrections, URL protocol safety (`isSafeHttpUrl`), context-aware search (`lastSite`), and deterministic confidence scoring — shared by both client and server with unit tests.
+- **High-Craft Motion UI** — Custom Framer Motion primitives (`SquashSwitch`, `HoldToConfirmButton`, `MagneticButton`, `GlidingTabBar`, `SkeletonHandoff`, `ProgressMorphButton`, `OriginAwarePopover`, `ExpandableSearch`, and `LiquidHeart` signal gauge).
+- **Real-Time Activity Telemetry** — Socket.IO streaming logs with single-pass summaries, source tab filtering (`All / Bio / Voice / Cmd / Sys`), live expandable search, CSV export, and hold-to-clear safety.
 
 ---
 
 ## Architecture
 
 ```
-┌─────────────────────────────────────────────────────────┐
-│                    Browser Client                        │
-│  ┌──────────────┐  ┌──────────────┐  ┌───────────────┐  │
-│  │  React+Vite  │  │  React Query │  │  Socket.IO    │  │
-│  │  Dashboard   │  │  REST hooks  │  │  Client       │  │
-│  └──────┬───────┘  └──────┬───────┘  └───────┬───────┘  │
-└─────────┼─────────────────┼──────────────────┼──────────┘
-          │                 │ HTTP              │ WS
-          ▼                 ▼                  ▼
-┌─────────────────────────────────────────────────────────┐
-│               Shared Reverse Proxy (:80)                 │
-│         Routes: /api → api-server, / → dashboard        │
-└──────────────────────┬──────────────────────────────────┘
-                       │
-          ┌────────────┴────────────┐
-          │      api-server         │
-          │  Express 5 + Socket.IO  │
-          │  ┌──────────────────┐   │
-          │  │  REST Routes     │   │
-          │  │  /api/voice      │   │
-          │  │  /api/biosignal  │   │
-          │  │  /api/logs       │   │
-          │  │  /api/ai/process │   │
-          │  │  /api/settings   │   │
-          │  └──────────────────┘   │
-          │  ┌──────────────────┐   │
-          │  │  Biosignal Sim   │   │
-          │  │  Engine (1Hz)    │   │
-          │  └──────────────────┘   │
-          │  ┌──────────────────┐   │
-          │  │  In-Memory Store │   │
-          │  │  Logs / Settings │   │
-          │  └──────────────────┘   │
-          └─────────────────────────┘
-```
-
-### Signal Flow
-
-```
-Biosignal Sim Engine (1s tick)
-        │
-        ├─── heartRate drift ──────────────────┐
-        ├─── signalStrength drift ─────────────┤
-        ├─── EMG spike (~8% frames) ───────────┤──► Socket.IO broadcast
-        └─── Eye blink (~5% frames) ───────────┘    (biosignal:update)
-                                                          │
-                                                          ▼
-                                               Browser: BPM sparkline
-                                               Signal strength bar
-                                               Spike / blink indicators
-                                               Waveform animation
-
-Microphone (Web Speech API)
-        │
-        ├─── noise strip (filler words)
-        ├─── phonetic corrections (20+ rules)
-        ├─── confidence threshold filter
-        ├─── best-of-3 alternative selection
-        │
-        ├─► commandProcessor.ts (local match)
-        │         │
-        │         └─► executeCommand() → DOM action
-        │
-        └─► POST /api/ai/process
-                  │
-                  ├─► normalize + parse command
-                  ├─► appendLog (command source)
-                  ├─► Socket.IO broadcast
-                  └─► return { action, target, confidence, response }
+Browser (React + Vite + Tailwind + Framer Motion)
+  ├── BioOscilloscope (60fps Canvas: EEG / EMG / ECG)
+  ├── MicVisualizer (Web Audio API AnalyserNode)
+  ├── Voice + Typed Input + SpeechSynthesis (TTS)
+  └── @workspace/command-engine (instant local matching)
+           │
+           ├── HTTP (/api/*) + Socket.IO (/api/socket.io)
+           ▼
+API Server (Express 5 + Socket.IO + pino)
+  ├── Biosignal Sim Engine (1Hz + manual trigger events)
+  ├── In-Memory Store (optional PostgreSQL via Drizzle)
+  ├── AI Command Route (/api/ai/process + optional OpenAI fallback)
+  └── System Control Engine (/api/system/execute + Core Audio audio.ps1)
 ```
 
 ---
 
-## Tech Stack
-
-| Layer | Technology |
-|---|---|
-| Monorepo | pnpm workspaces |
-| Runtime | Node.js 24 |
-| Language | TypeScript 5.9 (strict) |
-| Backend | Express 5 |
-| Real-time | Socket.IO |
-| Database | PostgreSQL + Drizzle ORM (ready) |
-| Validation | Zod (via Orval codegen from OpenAPI) |
-| Frontend | React 18 + Vite |
-| Styling | Tailwind CSS v4 + shadcn/ui |
-| Animations | Framer Motion |
-| Charts | Recharts |
-| API hooks | Orval-generated React Query hooks |
-| Bundler | esbuild (server), Vite (client) |
-| Logging | pino (structured JSON) |
-
----
-
-## Quick Start
+## Quick Start (Local — Windows / macOS / Linux)
 
 ### Prerequisites
-- Node.js 24+
-- pnpm 10+
-- PostgreSQL (optional — in-memory store used by default)
+- Node.js 22+
+- `pnpm` 10+ (or run via `npx -y pnpm@10`)
 
 ### Install
-```bash
-pnpm install
+```powershell
+npx -y pnpm@10 install
 ```
 
-### Run (development)
-```bash
-# Terminal 1 — API server
-pnpm --filter @workspace/api-server run dev
+### Run Locally (2 Terminals)
+```powershell
+# Terminal 1 — API server (http://localhost:8080)
+npx -y pnpm@10 run dev:api
 
-# Terminal 2 — Frontend dashboard
-pnpm --filter @workspace/biosignal-dashboard run dev
+# Terminal 2 — Dashboard (http://localhost:5173)
+npx -y pnpm@10 run dev:web
 ```
 
-Both are managed as Replit workflows and start automatically in the workspace.
+Open **http://localhost:5173** in Chrome or Edge (for microphone input; typed commands work in every browser).
 
-### Typecheck
-```bash
-pnpm run typecheck
+### Test, Typecheck & Build
+```powershell
+npx -y pnpm@10 run test
+npx -y pnpm@10 run typecheck
+npx -y pnpm@10 run build:api
+npx -y pnpm@10 run build:web
 ```
 
-### Regenerate API hooks (after changing openapi.yaml)
-```bash
-pnpm --filter @workspace/api-spec run codegen
-```
+---
+
+## Optional Environment Variables
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `PORT` | `8080` (API) / `5173` (web) | Server port |
+| `BASE_PATH` | `/` | Dashboard base path |
+| `API_PROXY_TARGET` | `http://localhost:8080` | Vite dev proxy target |
+| `LOCAL_CONTROL_ENABLED` | `true` | Set `false` to disable local OS actions |
+| `DATABASE_URL` | *(unset — in-memory)* | Enables PostgreSQL activity log persistence |
+| `OPENAI_API_KEY` | *(unset — rules-only)* | Enables optional LLM fallback for unmatched phrases |
 
 ---
 
 ## Project Structure
 
 ```
-biosignal-hci/
+Bio-Signal-Tracker/
 ├── artifacts/
 │   ├── api-server/
-│   │   ├── src/
-│   │   │   ├── app.ts              # Express app, middleware
-│   │   │   ├── index.ts            # HTTP server + Socket.IO init
-│   │   │   ├── lib/
-│   │   │   │   ├── logger.ts       # pino singleton
-│   │   │   │   ├── store.ts        # In-memory log/settings/voice state
-│   │   │   │   ├── biosignal-sim.ts# 1Hz simulation engine
-│   │   │   │   └── socketio.ts     # Socket.IO server, event handlers
-│   │   │   └── routes/
-│   │   │       ├── health.ts       # GET /api/healthz
-│   │   │       ├── voice.ts        # GET /api/voice/status
-│   │   │       ├── biosignal.ts    # GET /api/biosignal/status
-│   │   │       ├── logs.ts         # GET/DELETE /api/logs, GET /api/logs/summary
-│   │   │       ├── ai.ts           # POST /api/ai/process
-│   │   │       └── settings.ts     # GET/PATCH /api/settings
-│   │   └── build.mjs               # esbuild config
-│   │
+│   │   └── src/
+│   │       ├── app.ts, index.ts          # Express 5 + HTTP + graceful shutdown
+│   │       ├── lib/
+│   │       │   ├── biosignal-sim.ts      # 1Hz sim + manual EMG/blink triggers
+│   │       │   ├── socketio.ts           # Real-time event hub
+│   │       │   ├── store.ts              # In-memory store + optional Postgres
+│   │       │   └── system-control.ts     # Allowlisted Windows OS automation
+│   │       ├── routes/                   # health, voice, biosignal, logs, settings, ai, system
+│   │       └── utils/audio.ps1           # Windows Core Audio exact volume control
 │   └── biosignal-dashboard/
 │       └── src/
-│           ├── App.tsx             # Root — dark mode, routing
-│           ├── index.css           # Tailwind + CSS variables
-│           ├── pages/
-│           │   └── dashboard.tsx   # Main dashboard
-│           ├── hooks/
-│           │   └── useSocket.ts    # Socket.IO client hook
-│           └── utils/
-│               ├── voice.ts        # Web Speech API + noise reduction
-│               └── commandProcessor.ts # Command matching + execution
-│
+│           ├── components/
+│           │   ├── bio-oscilloscope.tsx  # 60fps EEG / EMG / ECG canvas
+│           │   ├── mic-visualizer.tsx    # Live Web Audio API mic bars
+│           │   └── motion-primitives.tsx # 9 reusable micro-interaction components
+│           ├── hooks/useSocket.ts        # Socket.IO singleton hook
+│           ├── pages/dashboard.tsx       # Main control dashboard
+│           └── utils/                    # voice.ts (SR + TTS), commandProcessor.ts
 └── lib/
-    ├── api-spec/
-    │   └── openapi.yaml            # API contract (source of truth)
-    ├── api-client-react/           # Generated React Query hooks
-    ├── api-zod/                    # Generated Zod validators
-    └── db/                         # PostgreSQL + Drizzle ORM
+    ├── api-spec/                         # OpenAPI contract
+    ├── api-client-react/                 # Generated React Query hooks
+    ├── api-zod/                          # Generated Zod schemas
+    ├── command-engine/                   # Shared parser, normalizer, URL guard & unit tests
+    ├── db/                               # Optional Drizzle PostgreSQL schema/client
+    └── integrations-openai-ai-server/    # Optional lazy OpenAI client
 ```
-
----
-
-## API Reference
-
-### REST
-
-| Method | Endpoint | Description |
-|---|---|---|
-| GET | `/api/healthz` | Server health (`{ status: "ok" }`) |
-| GET | `/api/voice/status` | Current voice state |
-| GET | `/api/biosignal/status` | Current biosignal snapshot |
-| GET | `/api/logs` | Full activity log history |
-| DELETE | `/api/logs` | Clear all logs |
-| GET | `/api/logs/summary` | Count breakdown by level/source |
-| POST | `/api/ai/process` | Parse voice command, return structured result |
-| GET | `/api/settings` | Current system settings |
-| PATCH | `/api/settings` | Update settings |
-
-### WebSocket Events (Socket.IO at `/api/socket.io`)
-
-**Server → Client:**
-
-| Event | Payload | Description |
-|---|---|---|
-| `biosignal:update` | `BiosignalFrame` | Live signal data (1Hz) |
-| `voice:update` | `{ status, description, lastUpdated }` | Voice state change |
-| `logs:append` | `LogEntry` | New single log entry |
-| `logs:snapshot` | `LogEntry[]` | Last 50 entries (on connect or clear) |
-| `logs:summary` | `LogsSummary` | Updated counts (on any log change) |
-
-**Client → Server:**
-
-| Event | Payload | Description |
-|---|---|---|
-| `voice:setStatus` | `"idle" \| "listening" \| "processing" \| "error"` | Change voice state |
-| `command:execute` | `{ command, action, target }` | Log a command execution |
-
----
-
-## Voice Commands
-
-The voice system uses three layers:
-
-1. **Noise reduction** — strips filler words, applies phonetic corrections
-2. **Local matching** — instant regex-based command dispatch
-3. **AI endpoint** — backend parsing with confidence scoring
-
-### Available Commands
-
-| Category | Example Phrases |
-|---|---|
-| Navigation | go back, go forward, refresh, reload |
-| Tabs | new tab, close tab |
-| Scroll | scroll down/up, scroll to top/bottom, page down/up |
-| Interact | click, tap, select all, copy, paste |
-| Zoom | zoom in/out, reset zoom, fullscreen, maximize |
-| Media | play, pause, mute, unmute, volume up/down, louder, quieter |
-| Info | what time, what date, today's date |
-| Sites | open youtube/github/gmail/chatgpt/netflix/spotify/reddit/wikipedia/replit/... |
-| Search | search for [anything] |
-| Any site | open [word] → word.com |
-| Dashboard | clear logs, show settings, toggle simulation, toggle voice |
-| Voice control | stop listening, stop voice |
-
----
-
-## Biosignal Simulation
-
-The simulation engine (`biosignal-sim.ts`) generates realistic synthetic signals at 1Hz:
-
-- **Heart rate** — drifts naturally ±1 BPM per tick, bounded 55–110 BPM
-- **Signal strength** — drifts ±2% per tick, bounded 60–100%
-- **EMG spikes** — ~8% probability per tick; auto-logged when triggered
-- **Eye blinks** — ~5% probability per tick; auto-logged periodically
-
-When `biosignalSimEnabled` is toggled off in settings, the engine continues ticking but emits a `waiting` status with zeroed values.
-
-**To connect real hardware:** replace `biosignal-sim.ts` with a driver that reads from your device SDK (OpenBCI, Muse, NeuroSky, etc.) and emits the same `BiosignalFrame` shape to the Socket.IO server.
-
----
-
-## Settings
-
-| Setting | Default | Effect |
-|---|---|---|
-| `voiceEnabled` | `true` | Gates the Start Listening button |
-| `biosignalSimEnabled` | `true` | Pauses/resumes simulation output |
-| `logRetentionCount` | `100` | UI preference (server caps at 200) |
-
-Settings are stored in memory and reset on server restart. To persist them, write to the PostgreSQL DB via the `db` package.
-
----
-
-## Connecting Real Hardware
-
-1. Install your device SDK as a dependency in `api-server`
-2. Replace the contents of `src/lib/biosignal-sim.ts` with your device driver
-3. Emit the same shape on every sample:
-```typescript
-io.emit("biosignal:update", {
-  status: "connected",
-  signalStrength: 0.95,
-  heartRate: 72,
-  emgSpike: false,
-  eyeBlink: false,
-  lastUpdated: new Date().toISOString(),
-});
-```
-4. The dashboard will immediately start displaying real data — no other changes needed.
-
----
-
-## Connecting a Real AI Model
-
-Replace the command parser in `src/routes/ai.ts` with an LLM call:
-
-```typescript
-import Anthropic from "@anthropic-ai/sdk";
-const client = new Anthropic();
-
-router.post("/ai/process", async (req, res) => {
-  const { command } = ProcessAiCommandBody.parse(req.body);
-  const message = await client.messages.create({
-    model: "claude-opus-4-5",
-    max_tokens: 256,
-    messages: [{ role: "user", content: `HCI command: "${command}". Return JSON: { action, target, response }` }]
-  });
-  // parse + respond
-});
-```
-
----
-
-## Troubleshooting
-
-| Issue | Cause | Fix |
-|---|---|---|
-| WS indicator shows disconnected | Socket.IO path mismatch | Ensure client uses `path: "/api/socket.io"` |
-| Voice button disabled | `voiceEnabled: false` in settings | Toggle the Voice System switch |
-| BPM shows `--` | Biosignal sim disabled or WS not connected | Check WS status, toggle sim on |
-| "Browser does not support speech recognition" | Safari / Firefox | Use Chrome or Edge |
-| Port already in use | Another process on the port | Kill the process or change PORT env var |
-| Logs not updating in real time | WS disconnected | Check server logs for Socket.IO errors |
-
----
-
-## Deployment
-
-The project is configured for Replit deployment. Click **Publish** to deploy to a `.replit.app` domain.
-
-For self-hosted deployment:
-
-```bash
-# Build
-pnpm --filter @workspace/api-server run build
-pnpm --filter @workspace/biosignal-dashboard run build
-
-# Run
-NODE_ENV=production PORT=8080 node artifacts/api-server/dist/index.mjs
-# Serve artifacts/biosignal-dashboard/dist/public as static files
-```
-
-Set these environment variables in production:
-- `PORT` — API server port (default 8080)
-- `DATABASE_URL` — PostgreSQL connection string (if using DB persistence)
-- `SESSION_SECRET` — Session encryption key
-- `NODE_ENV=production`
 
 ---
 

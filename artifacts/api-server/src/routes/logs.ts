@@ -9,6 +9,7 @@ import {
   clearLogs as storeClearLogs,
   getLogsSummary,
 } from "../lib/store.js";
+import { broadcastLogsSnapshot } from "../lib/socketio.js";
 
 const router: IRouter = Router();
 
@@ -20,6 +21,7 @@ router.get("/logs", async (req, res): Promise<void> => {
 router.delete("/logs", async (req, res): Promise<void> => {
   req.log.info("Clearing activity logs");
   const cleared = storeClearLogs();
+  broadcastLogsSnapshot();
   res.json(ClearLogsResponse.parse({ cleared }));
 });
 

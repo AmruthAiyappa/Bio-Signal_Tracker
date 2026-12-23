@@ -5,6 +5,7 @@ import biosignalRouter from "./biosignal.js";
 import logsRouter from "./logs.js";
 import aiRouter from "./ai.js";
 import settingsRouter from "./settings.js";
+import systemRouter from "./system.js";
 
 const router: IRouter = Router();
 
@@ -14,5 +15,6 @@ router.use(biosignalRouter);
 router.use(logsRouter);
 router.use(aiRouter);
 router.use(settingsRouter);
+router.use(systemRouter);
 
 export default router;
